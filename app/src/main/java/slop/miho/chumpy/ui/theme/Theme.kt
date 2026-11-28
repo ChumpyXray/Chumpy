@@ -190,9 +190,24 @@ fun orbWidgetColors(context: Context, darkTheme: Boolean): OrbWidgetColors {
     } else {
         if (darkTheme) darkColorScheme() else lightColorScheme()
     }
+    // The orb wears the system widgets' own tonal background rather than the scheme's
+    // background role: that one sits at tone 6 and reads as plain black on the home
+    // screen, while the stock Pixel widgets take the secondary palette's tone 20 in dark
+    // (tone 95 in light) — tinted by the wallpaper, the way the rest of the page is.
+    val (background, onBackground) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (darkTheme) {
+            context.getColor(android.R.color.system_accent2_800) to
+                context.getColor(android.R.color.system_accent2_50)
+        } else {
+            context.getColor(android.R.color.system_accent2_50) to
+                context.getColor(android.R.color.system_accent2_900)
+        }
+    } else {
+        scheme.background.toArgb() to scheme.onBackground.toArgb()
+    }
     return OrbWidgetColors(
-        background = scheme.background.toArgb(),
-        onBackground = scheme.onBackground.toArgb(),
+        background = background,
+        onBackground = onBackground,
         primary = scheme.primary.toArgb(),
         onPrimary = scheme.onPrimary.toArgb(),
         surfaceContainerHighest = scheme.surfaceContainerHighest.toArgb(),
