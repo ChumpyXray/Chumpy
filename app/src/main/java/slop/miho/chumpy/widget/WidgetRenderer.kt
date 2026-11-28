@@ -78,6 +78,18 @@ object WidgetRenderer {
     private const val SUB_ANCHOR = 14f
     private const val SUB_SWEEP = 56f
 
+    /**
+     * The region's reach when no pin row sits above it: it climbs on toward the top-left,
+     * stopping before the glyphs tip far enough over to read upside down.
+     */
+    private const val REGION_SWEEP_UNPINNED = 135f
+
+    /**
+     * How far a rim line may shrink to fit its arc before it is ellipsized — a long name
+     * gives up a little size first, and only then its tail.
+     */
+    private const val RIM_MIN_SCALE = 0.75f
+
     @Volatile
     private var inter: Typeface? = null
 
@@ -150,7 +162,7 @@ object WidgetRenderer {
             color = content,
             bold = true,
             anchorDeg = REGION_ANCHOR,
-            maxSweepDeg = REGION_SWEEP,
+            maxSweepDeg = if (pins.isEmpty()) REGION_SWEEP_UNPINNED else REGION_SWEEP,
             anchorEnd = true,
         )
         face.subscription?.let { sub ->
@@ -330,7 +342,7 @@ object WidgetRenderer {
      * circle's own roundness. The glyphs stand with their tops toward the middle
      * and the baseline riding [radius]; the line grows from [anchorDeg] (screen
      * degrees: 0 right, 90 bottom) and bends no further than [maxSweepDeg],
-     * ellipsizing past that. [anchorEnd] pins the line's last glyph at the
+     * shrinking toward [RIM_MIN_SCALE] to fit and ellipsizing past that. [anchorEnd] pins the line's last glyph at the
      * anchor — the region, reading down into the bottom; otherwise the first
      * glyph sits there and the line climbs away from it — the subscription,
      * dodging the connect button.
@@ -360,6 +372,8 @@ object WidgetRenderer {
         }
         if (bold && paint.typeface == null) paint.isFakeBoldText = true
         val avail = Math.toRadians(maxSweepDeg.toDouble()).toFloat() * radius
+        val full = paint.measureText(trimmed)
+        if (full > avail) paint.textSize = max(size * RIM_MIN_SCALE, size * avail / full)
         val shown = TextUtils.ellipsize(trimmed, paint, avail, TextUtils.TruncateAt.END) as String
         if (shown.isEmpty()) return
         val sweepDeg = Math.toDegrees((paint.measureText(shown) / radius).toDouble()).toFloat()
