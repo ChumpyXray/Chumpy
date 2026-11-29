@@ -429,4 +429,22 @@
     <string name="local_proxy_port">Локальный SOCKS-порт (от 1024 до 65535)</string>
     <string name="local_port_reconnect">Применяется при следующем подключении VPN. Отключите случайный выбор, чтобы использовать указанный порт.</string>
     <string name="error_naive_original_core">Это ядро Xray не поддерживает NaiveProxy. Выберите другой сервер.</string>
+    <string name="plugins_title">Плагины</string>
+    <string name="plugins_hint">WARP, Tailscale и другие</string>
+    <string name="plugins_empty">Плагины не установлены</string>
+    <string name="plugin_official">Официальный</string>
+    <string name="plugin_external">Сторонний</string>
+    <string name="plugin_enabled">Использовать %1$s</string>
+    <string name="plugins_long_press_hint">Удерживайте плагин, чтобы открыть его настройки</string>
+    <plurals name="plugins_on_count">
+        <item quantity="one">Включён %d плагин</item>
+        <item quantity="few">Включено %d плагина</item>
+        <item quantity="many">Включено %d плагинов</item>
+        <item quantity="other">Включено %d плагина</item>
+    </plurals>
+    <string name="plugin_signer_changed">Ключ подписи изменился, включите заново</string>
+    <string name="plugin_external_title">Включить сторонний плагин?</string>
+    <string name="plugin_external_text">%1$s не подписан разработчиком Chumpy. Он видит трафик, который обрабатывает, и сам решает, какой это трафик.\n\n%2$s\n%3$s</string>
+    <string name="plugin_external_confirm">Включить</string>
+    <string name="plugin_external_cancel">Отмена</string>
 </resources>

@@ -97,6 +97,10 @@ object XrayCore {
         log(Log.ERROR, stage, error)
     }
 
+    fun recordWarning(message: String, error: Exception? = null) {
+        log(Log.WARN, message, error)
+    }
+
     private fun log(level: Int, message: String, error: Exception? = null) {
         val line = when (level) {
             Log.ERROR -> "E/"
