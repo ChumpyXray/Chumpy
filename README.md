@@ -29,6 +29,7 @@ one extra Xray outbound, either for its own list of sites or as the exit for
 everything, and its traffic always leaves through the server you picked. Plugins signed with
 Chumpy's key show as **Official**, others as **External**. Plugins talk to Chumpy
 through `plugin-api`, and `plugin-ui` gives their screens Chumpy's look.
+To write your own, start from [`plugins/template`](plugins/template).
 
 ```shell
 ./gradlew :plugins:warp:assembleRelease :plugins:tailscale:assembleRelease
