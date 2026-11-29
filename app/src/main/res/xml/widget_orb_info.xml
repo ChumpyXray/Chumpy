@@ -4,6 +4,11 @@
     launcher allows — the renderer and the touch zones both live off proportions, so a
     bigger orb is a redraw, not a relayout. No polling: the state broadcast and the
     host's own update moments are the whole refresh schedule.
+
+    The picker's preview is a picture, not the layout: the real frame is an empty
+    ImageView until the first paint lands, so a previewLayout would show the picker
+    nothing. The preview PNG is the renderer's own output — regenerated through
+    WidgetPreviewShot — so what the picker promises is what lands.
 -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:minWidth="110dp"
@@ -12,4 +17,5 @@
     android:widgetCategory="home_screen"
     android:updatePeriodMillis="0"
     android:initialLayout="@layout/widget_orb"
+    android:previewImage="@drawable/widget_orb_preview"
     android:description="@string/widget_description" />
