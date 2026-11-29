@@ -118,6 +118,18 @@ class PluginMergeTest {
     }
 
     @Test
+    fun `sniffing preserves the destination for plugin ip routes`() {
+        val ips = listOf("100.64.0.0/10", "fd7a:115c:a1e0::/48")
+        val config = parse(merge(RoutingMode.GLOBAL, CustomRouting(), tailscale, ips + "domain:ts.net"))
+
+        config.getValue("inbounds").jsonArray.forEach { inbound ->
+            val sniffing = inbound.jsonObject.getValue("sniffing").jsonObject
+            assertEquals("true", sniffing.string("enabled"))
+            assertEquals(ips, sniffing.getValue("ipsExcluded").jsonArray.map { it.jsonPrimitive.content })
+        }
+    }
+
+    @Test
     fun `hijacked dns only asks localhost for server endpoints`() {
         val config = parse(merge(RoutingMode.GLOBAL, CustomRouting(), tailscale, listOf("domain:ts.net")))
         val servers = config["dns"]!!.jsonObject["servers"]!!.jsonArray

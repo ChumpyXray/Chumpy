@@ -75,7 +75,7 @@ object PluginMerge {
 
         val exit = plugins.firstOrNull { it.exit }
         val balancer = (routing["balancers"] as? JsonArray)?.firstOrNull()?.let { (it as JsonObject).string("tag") }
-        val pluginRules = mutableListOf<JsonElement>()
+        val pluginRules = mutableListOf<JsonObject>()
         val dnsRules = mutableListOf<JsonElement>()
         val dnsServers = mutableListOf<JsonElement>()
         plugins.forEach { plugin ->
@@ -102,6 +102,18 @@ object PluginMerge {
         val hijack = dnsServers.isNotEmpty()
 
         val merged = root.toMutableMap()
+        val pluginIps = pluginRules.flatMap { (it["ip"] as? JsonArray).orEmpty() }.distinct()
+        val inbounds = root["inbounds"] as? JsonArray
+        if (pluginIps.isNotEmpty() && inbounds != null) {
+            // sniffed hostnames would hide the destination from plugin ip rules
+            merged["inbounds"] = JsonArray(inbounds.map { inbound ->
+                val config = inbound as? JsonObject ?: return@map inbound
+                val sniffing = config["sniffing"] as? JsonObject ?: return@map inbound
+                val excluded = (sniffing["ipsExcluded"] as? JsonArray).orEmpty()
+                val preserved = JsonArray((excluded + pluginIps).distinct())
+                JsonObject(config + ("sniffing" to JsonObject(sniffing + ("ipsExcluded" to preserved))))
+            })
+        }
         merged["outbounds"] = buildJsonArray {
             outbounds.forEach { add(it) }
             plugins.forEach { add(it.outbound) }
