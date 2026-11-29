@@ -142,7 +142,7 @@ kotlin {
 }
 
 dependencies {
-    implementation(files("libs/libv2ray.aar"))
+    implementation(files("libs/cucx.aar"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.exifinterface)

@@ -6,9 +6,9 @@ import android.os.RemoteException
 import android.os.SystemClock
 import android.util.Log
 import go.Seq
-import libv2ray.CoreCallbackHandler
-import libv2ray.CoreController
-import libv2ray.Libv2ray
+import chumpycore.Chumpycore
+import chumpycore.CoreCallbackHandler
+import chumpycore.CoreController
 import java.io.File
 import java.security.SecureRandom
 import androidx.core.content.edit
@@ -18,7 +18,8 @@ import java.util.concurrent.TimeUnit
 import slop.miho.chumpy.data.DailyTrafficStore
 
 /**
- * Owner of the Xray core (the gomobile bindings of 2dust/AndroidLibXrayLite). Lives only in
+ * Owner of the Xray core (the gomobile bindings of cucx — ChumpyXray/cucx,
+ * API-compatible with 2dust/AndroidLibXrayLite). Lives only in
  * the ":core" process, which stays alive while the VPN is up, independently of the UI — and
  * can also be spun up bound-only, purely to answer [measureOutboundDelay] pings.
  *
@@ -157,8 +158,8 @@ object XrayCore {
         worker.execute {
             try {
                 copyGeoAssets()
-                Libv2ray.initCoreEnv(assetsDir().absolutePath, deviceId())
-                log(Log.INFO, "Xray core ${Libv2ray.checkVersionX()} environment ready")
+                Chumpycore.initCoreEnv(assetsDir().absolutePath, deviceId())
+                log(Log.INFO, "Xray core ${Chumpycore.checkVersionX()} environment ready")
             } catch (e: Exception) {
                 initFailed = e.message ?: e.javaClass.simpleName
                 log(Log.ERROR, "Failed to init core environment", e)
@@ -214,7 +215,7 @@ object XrayCore {
         try {
             awaitInit()
             initFailed?.let { return IllegalStateException(it) }
-            val core = controller ?: Libv2ray.newCoreController(coreCallback).also { controller = it }
+            val core = controller ?: Chumpycore.newCoreController(coreCallback).also { controller = it }
             val (sessionConfig, localPort) = LocalProxy.prepare(configJson)
             core.startLoop(sessionConfig, fd)
             LocalProxy.publish(localPort)
@@ -299,7 +300,7 @@ object XrayCore {
         try {
             awaitInit()
             initFailed?.let { return -1L }
-            return DelayProbe.measure(testUrl) { target -> Libv2ray.measureOutboundDelay(configJson, target) }
+            return DelayProbe.measure(testUrl) { target -> Chumpycore.measureOutboundDelay(configJson, target) }
         } catch (e: Exception) {
             log(Log.WARN, "measureOutboundDelay failed", e)
             return -1L
@@ -399,7 +400,7 @@ object XrayCore {
 
     fun coreVersion(): String = try {
         awaitInit()
-        Libv2ray.checkVersionX()
+        Chumpycore.checkVersionX()
     } catch (_: Exception) {
         "unknown"
     }
