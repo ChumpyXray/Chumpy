@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_ui_family">Плагин Chumpy</string>
+    <string name="plugin_ui_routes_hint">По одному в строке, например example.com или 1.2.3.0/24</string>
+</resources>

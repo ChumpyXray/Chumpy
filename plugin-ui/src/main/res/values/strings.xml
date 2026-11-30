@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_ui_family">Chumpy plugin</string>
+    <string name="plugin_ui_routes_hint">One per line, like example.com or 1.2.3.0/24</string>
+</resources>

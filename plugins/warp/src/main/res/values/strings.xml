@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WARP for Chumpy</string>
+    <string name="warp_title">WARP</string>
+    <string name="warp_registered">Registered</string>
+    <string name="warp_not_registered">Not registered</string>
+    <string name="warp_terms_link">Read Cloudflare\'s terms</string>
+    <string name="warp_register">Register</string>
+    <string name="warp_register_hint">Accepts Cloudflare\'s terms</string>
+    <string name="warp_unreachable">Couldn\'t reach Cloudflare (%1$s). Connect Chumpy first so registration goes through your server.</string>
+    <string name="warp_reset">Delete device</string>
+    <string name="warp_status_ready">Registered</string>
+    <string name="warp_status_missing">Not registered</string>
+    <string name="warp_skip">Skip WARP for</string>
+</resources>

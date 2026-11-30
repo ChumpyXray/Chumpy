@@ -426,4 +426,20 @@
     <string name="local_proxy_port">Local SOCKS port (1024 to 65535)</string>
     <string name="local_port_reconnect">Applies on the next VPN connection. Turn off random selection to use the specified port.</string>
     <string name="error_naive_original_core">NaiveProxy is not supported by this Xray core. Choose another server.</string>
+    <string name="plugins_title">Plugins</string>
+    <string name="plugins_hint">WARP, Tailscale and more</string>
+    <string name="plugins_empty">No plugins installed</string>
+    <string name="plugin_official">Official</string>
+    <string name="plugin_external">External</string>
+    <string name="plugin_enabled">Use %1$s</string>
+    <string name="plugins_long_press_hint">Long press a plugin to open its settings</string>
+    <plurals name="plugins_on_count">
+        <item quantity="one">%d plugin on</item>
+        <item quantity="other">%d plugins on</item>
+    </plurals>
+    <string name="plugin_signer_changed">Signing key changed, turn it on again</string>
+    <string name="plugin_external_title">Turn on an external plugin?</string>
+    <string name="plugin_external_text">%1$s isn\'t signed by Chumpy\'s developer. It sees the traffic it handles and decides which traffic that is.\n\n%2$s\n%3$s</string>
+    <string name="plugin_external_confirm">Turn on</string>
+    <string name="plugin_external_cancel">Cancel</string>
 </resources>

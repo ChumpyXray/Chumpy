@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+
+        <activity
+            android:name=".TailscaleActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="slop.miho.chumpy.PLUGIN_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".TailscaleService"
+            android:label="@string/tailscale_title"
+            android:exported="true"
+            android:permission="slop.miho.chumpy.permission.HOST">
+            <intent-filter>
+                <action android:name="slop.miho.chumpy.PLUGIN" />
+            </intent-filter>
+            <meta-data
+                android:name="slop.miho.chumpy.plugin.ICON"
+                android:resource="@drawable/ic_plugin_glyph" />
+        </service>
+    </application>
+</manifest>

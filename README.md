@@ -21,6 +21,24 @@ Build numbers count themselves up from `build_number.properties`.
 Signing reads `keystore.properties` at the repo root (not committed);
 without it the build falls back to the debug key.
 
+## Plugins
+
+Optional features ship as separate APKs that Chumpy finds on its own:
+WARP (`plugins/warp`) and Tailscale (`plugins/tailscale`). Each plugin adds
+one extra Xray outbound, either for its own list of sites or as the exit for
+everything, and its traffic always leaves through the server you picked. Plugins signed with
+Chumpy's key show as **Official**, others as **External**. Plugins talk to Chumpy
+through `plugin-api`, and `plugin-ui` gives their screens Chumpy's look.
+To write your own, start from [`plugins/template`](plugins/template).
+
+```shell
+./gradlew :plugins:warp:assembleRelease :plugins:tailscale:assembleRelease
+```
+
+The Tailscale plugin links `plugins/tailscale/libs/tsnet.aar`, built from
+`plugins/tailscale/go` by `plugins/tailscale/build-aar.sh` (needs Go and the
+Android NDK).
+
 ## Thanks to
 
 - [Xray-core](https://github.com/XTLS/Xray-core) +

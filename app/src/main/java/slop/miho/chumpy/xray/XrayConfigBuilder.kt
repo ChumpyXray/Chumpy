@@ -290,7 +290,7 @@ object XrayConfigBuilder {
      * (`geosite:`, `geoip:`, `domain:`, `full:`, `ext:`) and a bare value is read as a
      * domain unless it is an address — `example.com` becomes `domain:example.com`.
      */
-    private fun customRouteRules(
+    internal fun customRouteRules(
         entries: List<String>,
         outbound: String?,
         balancer: String? = null,
@@ -332,7 +332,7 @@ object XrayConfigBuilder {
         if (balancer != null) put("balancerTag", balancer) else outbound?.let { put("outboundTag", it) }
     }
 
-    private fun isIpEntry(entry: String): Boolean =
+    internal fun isIpEntry(entry: String): Boolean =
         ipv4Entry.matches(entry) || (entry.contains(':') && ipv6Entry.matches(entry))
 
     private fun routing(

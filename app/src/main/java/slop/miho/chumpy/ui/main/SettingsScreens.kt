@@ -939,6 +939,19 @@ fun ConnectionScreen(
                 )
             },
         )
+        SettingsGroup(
+            {
+                ScreenLinkRow(
+                    title = stringResource(R.string.plugins_title),
+                    supporting = connection.plugins.count { it.enabled }.let { on ->
+                        if (on == 0) stringResource(R.string.plugins_hint)
+                        else pluralStringResource(R.plurals.plugins_on_count, on, on)
+                    },
+                    icon = R.drawable.ic_extension,
+                    target = slop.miho.chumpy.ui.plugins.PluginsActivity::class.java,
+                )
+            },
+        )
         // The per-subscription doors — the background refresh's switch and the request
         // and HWID settings — live in the subscription row's own menu on the servers
         // screen, next to the pin and the delete.

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WARP для Chumpy</string>
+    <string name="warp_title">WARP</string>
+    <string name="warp_registered">Зарегистрирован</string>
+    <string name="warp_not_registered">Не зарегистрирован</string>
+    <string name="warp_terms_link">Условия Cloudflare</string>
+    <string name="warp_register">Зарегистрировать</string>
+    <string name="warp_register_hint">Принимает условия Cloudflare</string>
+    <string name="warp_unreachable">Не удалось связаться с Cloudflare (%1$s). Сначала подключите Chumpy, чтобы регистрация шла через ваш сервер.</string>
+    <string name="warp_reset">Удалить устройство</string>
+    <string name="warp_status_ready">Зарегистрирован</string>
+    <string name="warp_status_missing">Не зарегистрирован</string>
+    <string name="warp_skip">Без WARP для</string>
+</resources>
