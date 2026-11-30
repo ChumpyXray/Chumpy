@@ -40,7 +40,7 @@ android {
     // minor release, raised on request. The third number is the build itself: the
     // ever-counting one above, starting at 76.
     val majorVersion = 0
-    val minorVersion = 10
+    val minorVersion = 11
     // Whoever runs the build signs the version with their own system username.
     val builderName = System.getProperty("user.name") ?: "unknown"
 
@@ -118,7 +118,7 @@ kotlin {
 }
 
 dependencies {
-    implementation(files("libs/libv2ray.aar"))
+    implementation(files("libs/cucx.aar"))
     implementation(project(":plugin-api"))
 
     implementation(libs.androidx.core.ktx)

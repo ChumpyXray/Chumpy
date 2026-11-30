@@ -37,8 +37,12 @@ class XrayConfigBuilderTest {
 
     @Test
     fun `global rules all carry effective fields`() {
-        val rules = rulesOf(XrayConfigBuilder.buildFull(profile, RoutingMode.GLOBAL))
-        assertEquals(3, rules.size)
+        // GLOBAL follows the panel's rules; a follow with rules keeps the base chain.
+        val withPanel = profile.copy(
+            routingRules = """[{ "type": "field", "domain": ["domain:vk.ru"], "outboundTag": "direct" }]""",
+        )
+        val rules = rulesOf(XrayConfigBuilder.buildFull(withPanel, RoutingMode.GLOBAL))
+        assertEquals(4, rules.size) // the base three plus the panel's own
         // Every rule parses to at least one condition, and every array matcher is filled.
         rules.forEach { rule ->
             // port/network are scalar matchers; the rest must be non-empty arrays.
@@ -47,9 +51,20 @@ class XrayConfigBuilderTest {
             assertTrue("rule has no matcher fields", scalar || arrayMatchers.isNotEmpty())
             arrayMatchers.forEach { key -> assertTrue("$key is empty", rule[key]!!.jsonArray.isNotEmpty()) }
         }
-        // The private nets go direct in every mode.
+        // The private nets go direct in every mode that carries rules.
         assertTrue(rules.any { it["ip"]?.jsonArray?.firstOrNull()?.jsonPrimitive?.content == "geoip:private" })
         assertTrue(rules.any { it["domain"]?.jsonArray?.firstOrNull()?.jsonPrimitive?.content == "geosite:private" })
+    }
+
+    @Test
+    fun `global with blank panel rules falls back to plain everything`() {
+        // A follow without rules to follow: nothing of the panel's rides, nothing of
+        // ours stands in the way — the first outbound (the proxy) takes everything.
+        val config = XrayConfigBuilder.buildFull(profile, RoutingMode.GLOBAL)
+        assertEquals(0, rulesOf(config).size)
+        val outbounds = Json.parseToJsonElement(config).jsonObject["outbounds"]!!.jsonArray
+            .map { it.jsonObject["tag"]!!.jsonPrimitive.content }
+        assertEquals(listOf("proxy", "direct", "block"), outbounds)
     }
 
     @Test
@@ -101,7 +116,8 @@ class XrayConfigBuilderTest {
 
     @Test
     fun `quic block matches port and network`() {
-        val rules = rulesOf(XrayConfigBuilder.buildFull(profile, RoutingMode.GLOBAL))
+        // The QUIC block rides every mode that carries rules; the bypasses always do.
+        val rules = rulesOf(XrayConfigBuilder.buildFull(profile, RoutingMode.BYPASS_RU))
         val quic = rules.first { it["outboundTag"]?.jsonPrimitive?.content == "block" }
         assertEquals("443", quic["port"]?.jsonPrimitive?.content)
         assertEquals("udp", quic["network"]?.jsonPrimitive?.content)
@@ -132,12 +148,19 @@ class XrayConfigBuilderTest {
 
     @Test
     fun `disabled custom routing contributes no rules`() {
-        val config = XrayConfigBuilder.buildFull(
-            profile,
-            RoutingMode.GLOBAL,
-            customRouting = CustomRouting(blocked = listOf("example.com")),
+        val rules = rulesOf(
+            XrayConfigBuilder.buildFull(
+                profile,
+                RoutingMode.BYPASS_RU,
+                customRouting = CustomRouting(blocked = listOf("example.com")),
+            ),
         )
-        assertEquals(3, rulesOf(config).size)
+        // The RU bypass chain untouched — the disabled custom adds none of its own.
+        assertEquals(6, rules.size)
+        assertTrue(
+            "disabled custom leaked a rule",
+            rules.none { it["domain"]?.jsonArray?.any { it.jsonPrimitive.content == "domain:example.com" } == true },
+        )
     }
 
     @Test
