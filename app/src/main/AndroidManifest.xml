@@ -5,6 +5,12 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- plugin services require it so only chumpy can bind them -->
+    <permission
+        android:name="slop.miho.chumpy.permission.HOST"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="slop.miho.chumpy.permission.HOST" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- Watching the network under the tunnel, v2rayNG's way: the physical default
          network is asked for by request (CHANGE_NETWORK_STATE, a normal permission
@@ -39,6 +45,12 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="slop.miho.chumpy.PLUGIN" />
+        </intent>
+        <intent>
+            <action android:name="slop.miho.chumpy.PLUGIN_SETTINGS" />
         </intent>
     </queries>
 
@@ -154,6 +166,10 @@
             android:parentActivityName=".MainActivity" />
         <activity
             android:name=".ui.routing.CustomRoutingActivity"
+            android:exported="false"
+            android:parentActivityName=".MainActivity" />
+        <activity
+            android:name=".ui.plugins.PluginsActivity"
             android:exported="false"
             android:parentActivityName=".MainActivity" />
         <activity

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tailscale for Chumpy</string>
+    <string name="tailscale_title">Tailscale</string>
+    <string name="tailscale_running">Connected</string>
+    <string name="tailscale_needs_login">Needs login</string>
+    <string name="tailscale_starting">Starting</string>
+    <string name="tailscale_stopped">Not running</string>
+    <string name="tailscale_start">Start Tailscale</string>
+    <string name="tailscale_login">Log in</string>
+    <string name="tailscale_open_login">Open login page</string>
+    <string name="tailscale_logout">Log out</string>
+    <string name="tailscale_status_running">Connected as %1$s</string>
+    <string name="tailscale_status_login">Needs login</string>
+    <string name="tailscale_routes">Sent to Tailscale</string>
+</resources>

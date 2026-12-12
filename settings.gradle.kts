@@ -18,4 +18,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Chumpy"
 
-include(":app")
+include(":app", ":plugin-api", ":plugin-ui", ":plugins:warp", ":plugins:tailscale", ":plugins:template")

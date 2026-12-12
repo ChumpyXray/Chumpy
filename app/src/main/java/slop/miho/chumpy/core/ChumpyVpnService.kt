@@ -29,6 +29,9 @@ import slop.miho.chumpy.MainActivity
 import slop.miho.chumpy.R
 import slop.miho.chumpy.data.ConnectionStore
 import slop.miho.chumpy.data.PerAppMode
+import slop.miho.chumpy.plugins.PluginBinder
+import slop.miho.chumpy.xray.PluginMerge
+import slop.miho.chumpy.xray.XrayConfigBuilder
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -72,6 +75,9 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class ChumpyVpnService : VpnService() {
     companion object {
+        private const val MAX_PLUGIN_RELOADS = 3
+        private const val PLUGIN_RELOAD_DELAY_MS = 2_000L
+
         private const val TAG = "Chumpy/VpnService"
         private const val CHANNEL_ID = "chumpy-core"
         private const val NOTIFICATION_ID = 1
@@ -241,6 +247,15 @@ class ChumpyVpnService : VpnService() {
     // underlying-networks declaration asks whether the interface stands.
     @Volatile
     private var tunInterface: ParcelFileDescriptor? = null
+
+    private val plugins by lazy { PluginBinder(this, ::onPluginLost) }
+
+    // a plugin that keeps crashing must not keep the tunnel reloading
+    private var pluginReloads = 0
+
+    // the handover re-dial reuses it so bound plugins keep their session
+    @Volatile
+    private var sessionConfig: String? = null
 
 
     /** All VPN setup/teardown runs here; concurrent commands are collapsed by the lock. */
@@ -433,6 +448,7 @@ class ChumpyVpnService : VpnService() {
             return START_NOT_STICKY
         }
         val action = if (systemVpnStart) ACTION_CONNECT else intent?.action
+        if (action == ACTION_CONNECT) pluginReloads = 0
         when (action) {
             ACTION_DISCONNECT -> stopVpn()
             else -> startOrReloadVpn()
@@ -461,6 +477,7 @@ class ChumpyVpnService : VpnService() {
         stopTunnelWatch()
         worker.execute {
             XrayCore.stopLoop()
+            plugins.unbind()
             closeTun()
             XrayCore.publish(TunnelStatus(TunnelState.DOWN))
         }
@@ -481,17 +498,26 @@ class ChumpyVpnService : VpnService() {
                 if (prepare(this) != null) {
                     throw SecurityException(getString(R.string.error_vpn_not_authorized))
                 }
-                val config = CoreConfigFile.readConfig(this)
+                val baseConfig = CoreConfigFile.readConfig(this)
                     ?: throw IllegalStateException(getString(R.string.error_no_config))
                 val connection = ConnectionStore.current(this)
                 stopTunnelWatch()
                 XrayCore.stopLoop()
                 closeTun()
                 closeKeptTun()
-                val tun = establishTun(connection.perAppMode, connection.bypassedApps, connection.bypassLan)
-                    ?: throw IllegalStateException(getString(R.string.error_tun_creation))
+                val pluginOutbounds = plugins.bind(connection.plugins)
+                val config = PluginMerge.merge(baseConfig, pluginOutbounds)
+                val tun = establishTun(
+                    connection.perAppMode,
+                    connection.bypassedApps,
+                    connection.bypassLan,
+                    pluginPackages = plugins.packages.toSet(),
+                    pluginRoutes = pluginOutbounds.flatMap { it.entries }.filter(XrayConfigBuilder::isIpEntry),
+                ) ?: throw IllegalStateException(getString(R.string.error_tun_creation))
                 tunInterface = tun
                 XrayCore.startLoop(config, tun.fd)?.let { throw it }
+                sessionConfig = config
+                plugins.start()
                 if (generation != commandGeneration.get()) return@execute
                 XrayCore.publish(TunnelStatus(TunnelState.UP))
                 // The guards ride with the running tunnel: handovers under it re-dial it,
@@ -516,6 +542,7 @@ class ChumpyVpnService : VpnService() {
                 }
                 stopTunnelWatch()
                 XrayCore.stopLoop()
+                plugins.unbind()
                 closeTun()
                 XrayCore.publish(TunnelStatus(TunnelState.DOWN, describe(e)))
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -534,6 +561,16 @@ class ChumpyVpnService : VpnService() {
      * climb back begins — no waiting, the next tunnel goes up at once, and its outcome
      * (up, or failed) is what the fall notice is edited to say.
      */
+    // a dead plugin took its proxy or keys with it so the session is rebuilt around its restart
+    private fun onPluginLost() {
+        mainHandler.postDelayed({
+            if (destroyed || !XrayCore.isRunning || pluginReloads >= MAX_PLUGIN_RELOADS) return@postDelayed
+            pluginReloads++
+            XrayCore.recordWarning("A plugin stopped, reloading the tunnel")
+            startOrReloadVpn()
+        }, PLUGIN_RELOAD_DELAY_MS)
+    }
+
     private fun stopVpn(interruptionReason: String? = null, keepTun: Boolean = false, reconnectAfter: Boolean = false) {
         val serviceStartId = latestStartId
         val generation = commandGeneration.incrementAndGet()
@@ -548,6 +585,8 @@ class ChumpyVpnService : VpnService() {
             try {
                 stopTunnelWatch()
                 XrayCore.stopLoop()
+                plugins.unbind()
+                sessionConfig = null
                 if (keepTun) {
                     keptTun = tunInterface
                     tunInterface = null
@@ -615,7 +654,7 @@ class ChumpyVpnService : VpnService() {
         if (generation != watchGeneration.get() || !XrayCore.isRunning) return
         try {
             XrayCore.stopLoop()
-            val config = CoreConfigFile.readConfig(this)
+            val config = sessionConfig ?: CoreConfigFile.readConfig(this)
                 ?: throw IllegalStateException(getString(R.string.error_no_config))
             XrayCore.startLoop(config, XrayCore.currentTunFd())?.let { throw it }
             Log.i(TAG, "The core re-dialed onto the network now under it")
@@ -680,7 +719,13 @@ class ChumpyVpnService : VpnService() {
         }
     }
 
-    private fun establishTun(mode: PerAppMode, packages: Set<String>, bypassLan: Boolean): ParcelFileDescriptor? {
+    private fun establishTun(
+        mode: PerAppMode,
+        packages: Set<String>,
+        bypassLan: Boolean,
+        pluginPackages: Set<String>,
+        pluginRoutes: List<String>,
+    ): ParcelFileDescriptor? {
         val builder = Builder()
             .setMtu(TUN_MTU)
             .addAddress(TUN_ADDRESS, TUN_PREFIX)
@@ -690,6 +735,15 @@ class ChumpyVpnService : VpnService() {
                     ROUTED_IP_BLOCKS.forEach { (address, prefix) -> addRoute(address, prefix) }
                     // Global unicast only, so local IPv6 discovery and private LAN stay local.
                     addRoute("2000::", 3)
+                    // plugin ranges like tailscale's fd7a::/48 sit outside the public split
+                    pluginRoutes.forEach { entry ->
+                        runCatching {
+                            val address = entry.substringBefore('/')
+                            val prefix = entry.substringAfter('/', "").toIntOrNull()
+                                ?: if (address.contains(':')) 128 else 32
+                            addRoute(address, prefix)
+                        }
+                    }
                 } else {
                     addRoute("0.0.0.0", 0)
                     addRoute("::", 0)
@@ -707,7 +761,8 @@ class ChumpyVpnService : VpnService() {
             PerAppMode.OFF -> disallowOwnPackage(builder)
             PerAppMode.BYPASS -> {
                 disallowOwnPackage(builder)
-                packages.forEach { pkg -> disallow(builder, pkg) }
+                // plugin traffic must exit through the selected server
+                (packages - pluginPackages).forEach { pkg -> disallow(builder, pkg) }
             }
             PerAppMode.ONLY -> {
                 // The inverse list: only the picked apps ride the tunnel. An allowed list
@@ -718,7 +773,7 @@ class ChumpyVpnService : VpnService() {
                 val picked = packages - packageName
                 if (picked.isEmpty()) throw IllegalStateException(getString(R.string.per_app_only_empty))
                 var allowedCount = 0
-                picked.forEach { pkg ->
+                (picked + pluginPackages).forEach { pkg ->
                     try {
                         builder.addAllowedApplication(pkg)
                         allowedCount++

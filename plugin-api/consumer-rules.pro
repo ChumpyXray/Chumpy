@@ -1,0 +1,2 @@
+-keep class slop.miho.chumpy.plugin.IChumpyPlugin { *; }
+-keep class slop.miho.chumpy.plugin.IChumpyPlugin$* { *; }

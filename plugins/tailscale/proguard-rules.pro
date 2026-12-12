@@ -1,0 +1,2 @@
+-keep class go.** { *; }
+-keep class slop.miho.chumpy.plugin.tailscale.go.** { *; }

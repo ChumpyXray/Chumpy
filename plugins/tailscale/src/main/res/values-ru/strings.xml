@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tailscale для Chumpy</string>
+    <string name="tailscale_title">Tailscale</string>
+    <string name="tailscale_running">Подключено</string>
+    <string name="tailscale_needs_login">Нужен вход</string>
+    <string name="tailscale_starting">Запуск</string>
+    <string name="tailscale_stopped">Не запущен</string>
+    <string name="tailscale_start">Запустить Tailscale</string>
+    <string name="tailscale_login">Войти</string>
+    <string name="tailscale_open_login">Открыть страницу входа</string>
+    <string name="tailscale_logout">Выйти</string>
+    <string name="tailscale_status_running">Подключено как %1$s</string>
+    <string name="tailscale_status_login">Нужен вход</string>
+    <string name="tailscale_routes">Через Tailscale</string>
+</resources>

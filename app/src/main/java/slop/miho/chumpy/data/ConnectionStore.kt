@@ -50,6 +50,13 @@ data class CustomRouting(
         }
 }
 
+/** a plugin the user turned on with the signer pinned at that moment */
+data class PluginSetting(
+    val packageName: String,
+    val enabled: Boolean = false,
+    val certSha256: String = "",
+)
+
 /**
  * Connection preferences — the selected subscription and profile, the routing mode and
  * the delay test URL. Kept apart from [SettingsStore] (the interface's own settings) the
@@ -89,6 +96,7 @@ data class ConnectionSettings(
     val localProxyPort: Int = XrayConfigBuilder.LOCAL_SOCKS_PORT,
     /** The user's own routing lists and databases; off, the mode above decides alone. */
     val customRouting: CustomRouting = CustomRouting(),
+    val plugins: List<PluginSetting> = emptyList(),
 ) {
     /** The per-app list's meaning, read off its two switches. */
     val perAppMode: PerAppMode
@@ -159,6 +167,7 @@ object ConnectionStore {
             randomLocalPort = json.optBoolean("random_local_port", true),
             localProxyPort = json.optInt("local_proxy_port", XrayConfigBuilder.LOCAL_SOCKS_PORT)
                 .takeIf { it in 1024..65535 } ?: XrayConfigBuilder.LOCAL_SOCKS_PORT,
+            plugins = json.optJSONArray(KEY_PLUGINS)?.let(::pluginsFromJson) ?: emptyList(),
         )
     }.getOrElse { read(context) }
 
@@ -190,6 +199,7 @@ object ConnectionStore {
             .put(KEY_CUSTOM_ROUTING, customRoutingToJson(settings.customRouting))
             .put("random_local_port", settings.randomLocalPort)
             .put("local_proxy_port", settings.localProxyPort)
+            .put(KEY_PLUGINS, pluginsToJson(settings.plugins))
         AtomicSnapshot.write(snapshot(context), json.toString())
     }
 
@@ -222,6 +232,9 @@ object ConnectionStore {
             randomLocalPort = prefs.getBoolean("random_local_port", true),
             localProxyPort = prefs.getInt("local_proxy_port", XrayConfigBuilder.LOCAL_SOCKS_PORT)
                 .takeIf { it in 1024..65535 } ?: XrayConfigBuilder.LOCAL_SOCKS_PORT,
+            plugins = prefs.getString(KEY_PLUGINS, null)
+                ?.let { runCatching { pluginsFromJson(JSONArray(it)) }.getOrNull() }
+                ?: emptyList(),
         )
     }
 
@@ -249,6 +262,7 @@ object ConnectionStore {
             .putString(KEY_CUSTOM_ROUTING, customRoutingToJson(settings.customRouting).toString())
             .putBoolean("random_local_port", settings.randomLocalPort)
             .putInt("local_proxy_port", settings.localProxyPort)
+            .putString(KEY_PLUGINS, pluginsToJson(settings.plugins).toString())
             .apply()
     }
 
@@ -281,6 +295,24 @@ object ConnectionStore {
         }?.takeIf { it.size == CustomRouteStage.entries.size } ?: CustomRouteStage.entries.toList(),
     )
 
+    private fun pluginsToJson(plugins: List<PluginSetting>): JSONArray = JSONArray(
+        plugins.map { plugin ->
+            JSONObject()
+                .put("package", plugin.packageName)
+                .put("enabled", plugin.enabled)
+                .put("cert_sha256", plugin.certSha256)
+        },
+    )
+
+    private fun pluginsFromJson(array: JSONArray): List<PluginSetting> = (0 until array.length()).mapNotNull { index ->
+        val json = array.optJSONObject(index) ?: return@mapNotNull null
+        PluginSetting(
+            packageName = json.optString("package").takeIf(String::isNotEmpty) ?: return@mapNotNull null,
+            enabled = json.optBoolean("enabled", false),
+            certSha256 = json.optString("cert_sha256"),
+        )
+    }
+
     private fun JSONArray.strings(): List<String> = (0 until length()).mapNotNull { optString(it).takeIf(String::isNotBlank) }
 
     private const val KEY_SUB = "selected_subscription"
@@ -294,6 +326,7 @@ object ConnectionStore {
     private const val KEY_AUTO_RECONNECT = "auto_reconnect"
     private const val KEY_BYPASS_LAN = "bypass_lan"
     private const val KEY_CUSTOM_ROUTING = "custom_routing"
+    private const val KEY_PLUGINS = "plugins"
     private const val KEY_CUSTOM_ENABLED = "enabled"
     private const val KEY_CUSTOM_BLOCKED = "blocked"
     private const val KEY_CUSTOM_DIRECT = "direct"

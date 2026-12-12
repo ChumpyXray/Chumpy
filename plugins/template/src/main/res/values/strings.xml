@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Template for Chumpy</string>
+    <string name="plugin_name">Template</string>
+    <string name="status_ready">Ready</string>
+    <string name="routes_label">Sent to Template</string>
+</resources>
