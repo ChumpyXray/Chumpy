@@ -145,6 +145,15 @@ object ConfigParser {
                             remarks = bundle.prefix.ifEmpty { tag },
                             routingRules = bundle.routingRules, geodataSources = bundle.geodataSources,
                         )
+                    } else if (singleProxy && bundle.prefix.isNotEmpty() &&
+                        (filed.remarks != bundle.prefix || filed.routingRules != bundle.routingRules ||
+                            filed.geodataSources != bundle.geodataSources)) {
+                        // A named standalone config is a selectable profile even when an
+                        // earlier config uses the same endpoint. Balancer internals still share it.
+                        profiles.add(profile.copy(
+                            remarks = bundle.prefix, routingRules = bundle.routingRules,
+                            geodataSources = bundle.geodataSources,
+                        ))
                     }
                 }
             }

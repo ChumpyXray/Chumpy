@@ -325,10 +325,26 @@ class SubscriptionRepository(
         subscriptionId: String?,
         oldProfiles: List<ProfileEntity>,
     ): List<ProfileEntity> {
-        val oldByKey = oldProfiles.associateBy { it.linkKey }
+        val keys = drafts.map { it.computeLinkKey() }
+        val available = oldProfiles.groupBy { it.linkKey }.mapValues { it.value.toMutableList() }
+        val matched = arrayOfNulls<ProfileEntity>(drafts.size)
+        // Match all names before falling back to endpoints, so aliases keep independent
+        // IDs, selection, ping and visibility across refreshes and older imports migrate.
+        for (exactRules in listOf(true, false)) {
+            drafts.forEachIndexed { index, draft ->
+                if (matched[index] != null) return@forEachIndexed
+                val candidates = available[keys[index]] ?: return@forEachIndexed
+                val old = candidates.firstOrNull {
+                    it.remarks == draft.remarks && (!exactRules ||
+                        it.routingRules == draft.routingRules && it.geodataSources == draft.geodataSources)
+                } ?: return@forEachIndexed
+                matched[index] = old
+                candidates.remove(old)
+            }
+        }
         return drafts.mapIndexed { index, draft ->
-            val key = draft.computeLinkKey()
-            val old = oldByKey[key]
+            val key = keys[index]
+            val old = matched[index] ?: available[key]?.removeFirstOrNull()
             draft.copy(
                 id = old?.id ?: UUID.randomUUID().toString(),
                 subscriptionId = subscriptionId,

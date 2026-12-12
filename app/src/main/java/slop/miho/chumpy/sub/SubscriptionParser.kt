@@ -21,7 +21,12 @@ object SubscriptionParser {
         // The raw-config dialect first: a config's own DNS block carries "https://"
         // addresses, which would otherwise read as a link list and swallow the body —
         // checked on the decoded text so base64-wrapped configs land here too.
-        ConfigParser.parse(text)?.let { return it.distinctBy { it.computeLinkKey() } }
+        ConfigParser.parse(text)?.let { profiles ->
+            // Preserve separately named client configs, but collapse exact repeated profiles.
+            return profiles.distinctBy {
+                listOf(it.computeLinkKey(), it.remarks, it.routingRules, it.geodataSources, it.hidden.toString())
+            }
+        }
         // Clash YAML next — panels serve it to Clash-flavoured clients and to anyone
         // whose UA happens to carry a keyword they recognise.
         ClashYamlParser.parse(text)?.let { return it.distinctBy { it.computeLinkKey() } }
