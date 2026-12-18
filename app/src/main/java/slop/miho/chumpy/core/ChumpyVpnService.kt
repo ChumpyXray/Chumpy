@@ -113,6 +113,7 @@ class ChumpyVpnService : VpnService() {
         private const val AUTO_RECONNECT_ATTEMPT_CAP = 3
 
         const val ACTION_CONNECT = "slop.miho.chumpy.core.CONNECT"
+        private const val ACTION_RESTORE_NOTIFICATION = "slop.miho.chumpy.core.RESTORE_NOTIFICATION"
         const val ACTION_DISCONNECT = "slop.miho.chumpy.core.DISCONNECT"
 
         /** The TUN's own address; the core receives everything routed into it. */
@@ -286,6 +287,7 @@ class ChumpyVpnService : VpnService() {
         worker.execute {
             if (XrayCore.isRunning) {
                 XrayCore.sampleTraffic()
+                mainHandler.post { restoreNotificationIfMissing() }
                 mainHandler.postDelayed(trafficSample, 5_000L)
             }
         }
@@ -415,6 +417,14 @@ class ChumpyVpnService : VpnService() {
         if (intent.action == SERVICE_INTERFACE) super.onBind(intent) else binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_RESTORE_NOTIFICATION) {
+            if (XrayCore.currentStatus().state in setOf(TunnelState.UP, TunnelState.CONNECTING)) {
+                mainHandler.postDelayed({ restoreNotificationIfMissing() }, 250L)
+                return START_STICKY
+            }
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         latestStartId = startId
         // Foreground before anything heavy: the start contract requires it within seconds.
         ensureForeground()
@@ -821,7 +831,13 @@ class ChumpyVpnService : VpnService() {
             .setContentText(text)
             .setContentIntent(intent)
             .setOngoing(true)
+            .setDeleteIntent(PendingIntent.getService(this, 2,
+                Intent(this, ChumpyVpnService::class.java).setAction(ACTION_RESTORE_NOTIFICATION),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .setOnlyAlertOnce(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
         if (status.state == TunnelState.UP) {
             // The uptime lives where the posted time usually sits: a chronometer the
             // system itself runs from the moment the tunnel came up — it ticks on its
@@ -840,6 +856,13 @@ class ChumpyVpnService : VpnService() {
             )
         }
         return builder.build()
+    }
+
+    private fun restoreNotificationIfMissing() {
+        if (destroyed || XrayCore.currentStatus().state !in setOf(TunnelState.UP, TunnelState.CONNECTING)) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (!manager.areNotificationsEnabled()) return
+        if (manager.activeNotifications.none { it.id == NOTIFICATION_ID }) ensureForeground()
     }
 
     private fun cancelNotification() {
