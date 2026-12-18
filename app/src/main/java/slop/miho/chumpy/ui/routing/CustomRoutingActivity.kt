@@ -746,7 +746,9 @@ private fun EntryField(
     geoipCategories: List<String>,
     onChange: (List<String>) -> Unit,
 ) {
-    var text by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(entries.joinToString("\n")) }
+    // RoutingDraft retains the parsed entries on rotation. Keep only the live
+    // editor text here so large lists never enter the saved-state Bundle.
+    var text by remember { mutableStateOf(entries.joinToString("\n")) }
     val current = text.substringAfterLast('\n')
     val prefix = when {
         current.startsWith("geosite:", ignoreCase = true) -> "geosite:"
