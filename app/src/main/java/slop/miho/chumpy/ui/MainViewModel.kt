@@ -664,9 +664,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             rows.filter { it.type != ProfileType.BALANCER }.distinctBy { it.linkKey }.size,
                         )
                     }
+                    // Sorting runs off the main thread. The user may have switched profiles meanwhile.
+                    val latest = connection.value
+                    if (id != selectedSubscriptionId.value || latest.selectedSubscriptionId != requested ||
+                        latest.selectedProfileId != selectedProfileId) return@collect
                     if (visible.none { it.id == selectedProfileId } && visible.isNotEmpty()) {
                         ConnectionStore.update(app) { current ->
-                            if (current.selectedSubscriptionId == requested) current.copy(selectedProfileId = visible.first().id)
+                            if (current.selectedSubscriptionId == requested && current.selectedProfileId == selectedProfileId)
+                                current.copy(selectedProfileId = visible.first().id)
                             else current
                         }
                     }
