@@ -113,7 +113,7 @@ class SubscriptionRepository(
                     subscriptions.upsert(entity)
                     profiles.replaceProfiles(entity.id, stamped(parsed, entity.id, oldProfiles = emptyList()))
                 }
-                scheduleAutoUpdate(entity)
+                scheduleAutoUpdate(entity, justFetched = true)
                 Log.i(TAG, "Added subscription ${entity.id} with ${parsed.size} profiles")
                 entity
             }.onFailure { logFailure("add", null, it) }
@@ -447,11 +447,12 @@ class SubscriptionRepository(
         return head.startsWith("<")
     }
 
-    private fun scheduleAutoUpdate(subscription: SubscriptionEntity) {
+    private fun scheduleAutoUpdate(subscription: SubscriptionEntity, justFetched: Boolean = false) {
         if (!subscription.autoUpdate) return
         val hours = (subscription.updateIntervalHours?.toLong() ?: DEFAULT_UPDATE_HOURS)
             .coerceIn(MIN_UPDATE_HOURS, MAX_UPDATE_HOURS)
         val request = PeriodicWorkRequestBuilder<SubscriptionUpdateWorker>(hours, TimeUnit.HOURS)
+            .apply { if (justFetched) setInitialDelay(hours, TimeUnit.HOURS) }
             .setInputData(workDataOf(SubscriptionUpdateWorker.KEY_SUBSCRIPTION_ID to subscription.id))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.LINEAR, WorkRequest.MIN_BACKOFF_MILLIS, TimeUnit.MILLISECONDS)

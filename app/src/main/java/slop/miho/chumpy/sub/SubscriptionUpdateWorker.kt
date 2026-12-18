@@ -43,7 +43,11 @@ class SubscriptionUpdateWorker(
 
         return repository.updateSubscription(id).fold(
             onSuccess = { Result.success() },
-            onFailure = { Result.retry() },
+            onFailure = {
+                // Leave the stored error visible, then wait for the next periodic run.
+                if (it is java.io.IOException && runAttemptCount < 2) Result.retry()
+                else Result.failure()
+            },
         ).also {
             Log.d("Chumpy/SubWorker", "Refresh of $id -> $it")
         }
