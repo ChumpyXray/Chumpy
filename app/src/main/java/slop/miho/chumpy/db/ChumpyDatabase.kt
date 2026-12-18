@@ -81,6 +81,9 @@ abstract class ProfileDao {
     @Query("SELECT * FROM profiles WHERE subscriptionId IS :subscriptionId ORDER BY `order`, remarks")
     abstract suspend fun bySubscriptionOnce(subscriptionId: String?): List<ProfileEntity>
 
+    @Query("SELECT * FROM profiles WHERE pinned = 1 AND hidden = 0 AND concealed = 0 ORDER BY `order`, remarks, id")
+    abstract suspend fun pinnedProfiles(): List<ProfileEntity>
+
     @Query("SELECT * FROM profiles WHERE id = :id")
     abstract suspend fun byId(id: String): ProfileEntity?
 

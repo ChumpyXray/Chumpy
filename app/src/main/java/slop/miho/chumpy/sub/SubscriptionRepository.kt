@@ -159,6 +159,7 @@ class SubscriptionRepository(
                             profiles.replaceProfiles(id, stamped(parsed, id, old))
                             updated
                         }
+                        slop.miho.chumpy.widget.OrbWidget.tell(context)
                         scheduleAutoUpdate(updated)
                         Log.i(TAG, "Updated subscription $id: ${parsed.size} profiles")
                         updated
@@ -197,6 +198,7 @@ class SubscriptionRepository(
 
     suspend fun deleteSubscription(id: String) = withContext(Dispatchers.IO) {
         subscriptions.delete(id)
+        slop.miho.chumpy.widget.OrbWidget.tell(context)
         logoFile(id).delete()
         WorkManager.getInstance(context).cancelUniqueWork(WORK_PREFIX + id)
         Log.i(TAG, "Deleted subscription $id")
@@ -286,13 +288,21 @@ class SubscriptionRepository(
     suspend fun setProfileLastUsed(id: String, usedAt: Long) =
         withContext(Dispatchers.IO) { profiles.setLastUsed(id, usedAt) }
 
+    suspend fun pinnedProfiles(): List<ProfileEntity> = withContext(Dispatchers.IO) { profiles.pinnedProfiles() }
+
     /** Pins or unpins a row — a targeted update, the row's identity untouched. */
     suspend fun setProfilePinned(id: String, pinned: Boolean) =
-        withContext(Dispatchers.IO) { profiles.setPinned(id, pinned) }
+        withContext(Dispatchers.IO) {
+            profiles.setPinned(id, pinned)
+            slop.miho.chumpy.widget.OrbWidget.tell(context)
+        }
 
     /** Hides or reveals a row from the list — a targeted update, the row's identity untouched. */
     suspend fun setProfileConcealed(id: String, concealed: Boolean) =
-        withContext(Dispatchers.IO) { profiles.setConcealed(id, concealed) }
+        withContext(Dispatchers.IO) {
+            profiles.setConcealed(id, concealed)
+            slop.miho.chumpy.widget.OrbWidget.tell(context)
+        }
 
     /** Pins or unpins a subscription — a targeted update, the row's metadata untouched. */
     suspend fun setSubscriptionPinned(id: String, pinned: Boolean) =

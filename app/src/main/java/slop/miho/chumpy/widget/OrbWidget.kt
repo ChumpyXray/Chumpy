@@ -15,6 +15,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import slop.miho.chumpy.ChumpyApp
 import slop.miho.chumpy.Graph
@@ -56,6 +58,8 @@ import slop.miho.chumpy.xray.XrayConfigBuilder
 class OrbWidget : AppWidgetProvider() {
 
     companion object {
+        private val repaintLock = Mutex()
+
         private const val ACTION_TOGGLE = "slop.miho.chumpy.widget.TOGGLE"
         private const val ACTION_PICK = "slop.miho.chumpy.widget.PICK"
         private const val EXTRA_PROFILE_ID = "profile_id"
@@ -158,6 +162,7 @@ class OrbWidget : AppWidgetProvider() {
 
     private suspend fun repaint(context: Context, ids: IntArray = allIds(context)) {
         if (ids.isEmpty()) return
+        repaintLock.withLock {
         val manager = AppWidgetManager.getInstance(context)
         val state = currentState(context)
         val face = resolveFace(context, state)
@@ -167,6 +172,7 @@ class OrbWidget : AppWidgetProvider() {
             val (width, height) = sizeOf(context, manager, id) ?: continue
             val bitmap = WidgetRenderer.render(context, width, height, state, face, pins, colors)
             manager.updateAppWidget(id, buildViews(context, bitmap, state, pins, width, height))
+        }
         }
     }
 
@@ -347,7 +353,8 @@ class OrbWidget : AppWidgetProvider() {
         val repository = Graph.subscriptions
         val profile = repository.profileById(profileId) ?: return
         if (profile.hidden || profile.concealed) return
-        ConnectionStore.update(context) { it.copy(selectedProfileId = profile.id) }
+        ConnectionStore.update(context) { it.copy(selectedProfileId = profile.id,
+            selectedSubscriptionId = profile.subscriptionId ?: slop.miho.chumpy.db.STANDALONE_SUBSCRIPTION_ID) }
         // The pick is a use: the "last used" order remembers which hand was played.
         repository.setProfileLastUsed(profile.id, System.currentTimeMillis())
         if (currentState(context) in setOf(TunnelState.UP, TunnelState.CONNECTING)) {
@@ -462,7 +469,7 @@ class OrbWidget : AppWidgetProvider() {
     private suspend fun resolvePins(context: Context, state: TunnelState): List<WidgetPin> {
         val connection = ConnectionStore.current(context)
         val mask = SettingsStore.settings(context).value.maskAddresses
-        val rows = Graph.subscriptions.profilesOf(connection.selectedSubscriptionId).first()
+        val rows = Graph.subscriptions.pinnedProfiles()
         val activeId = if (state == TunnelState.UP || state == TunnelState.CONNECTING) {
             CoreConfigFile.snapshot(context)?.profileId
         } else {
