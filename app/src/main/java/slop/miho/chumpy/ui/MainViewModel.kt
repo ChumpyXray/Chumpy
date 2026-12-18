@@ -725,7 +725,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * The parser grows — balancers, dialects, member hiding — while the store keeps
      * whatever the last fetch wrote. So the first launch after an upgrade re-fetches
-     * every subscription once, silently: a fresh parse under the current rules, the
+     * each auto-updating subscription once: a fresh parse under the current rules, the
      * failures landing on their cards the way any update's would. First run has nothing
      * to re-fetch; the marker is still written, so only upgrades ever pay for this.
      */
@@ -741,7 +741,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }.getOrDefault(0L)
             val lastSeen = prefs.getLong("version_code", 0L)
             if (lastSeen >= versionCode) return@launch
-            val pending = repository.subscriptions().first()
+            val pending = repository.subscriptions().first().filter { it.autoUpdate }
             refreshSubscriptionsForUpgrade(prefs, versionCode, pending.map { it.id }) { id ->
                 repository.updateSubscription(id).isSuccess
             }
