@@ -137,8 +137,12 @@ object SubscriptionHeaders {
 
     /** "attachment; filename=Name.txt" → "Name". */
     fun parseFilename(value: String): String? {
-        val match = "filename\\*?=\"?([^\";]+)\"?".toRegex().find(value) ?: return null
-        val name = match.groupValues[1].trim()
+        val fields = Regex("""(?:^|;)\s*filename(\*?)\s*=\s*("[^"]*"|[^;]+)""", RegexOption.IGNORE_CASE)
+            .findAll(value).associate { it.groupValues[1] to it.groupValues[2].trim().removeSurrounding("\"") }
+        val extended = fields["*"]?.split('\'', limit = 3)
+        val name = if (extended?.size == 3 && extended[0].equals("utf-8", true) && extended[2].isNotBlank()) {
+            LinkUtils.decodeURIComponent(extended[2])
+        } else fields[""] ?: fields["*"] ?: return null
         return name.removeSuffix(".txt").removeSuffix(".list").takeIf { it.isNotEmpty() }
     }
 
