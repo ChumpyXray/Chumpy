@@ -660,10 +660,11 @@ private fun AppIcon(app: AppEntry, active: Boolean) {
         label = "app icon alpha",
     )
     val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(null, app.application) {
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
+    val bitmap by produceState<ImageBitmap?>(null, app.application, density) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                val pixels = (40 * context.resources.displayMetrics.density).toInt().coerceIn(40, MAX_APP_ICON_PX)
+                val pixels = (40 * density).toInt().coerceIn(40, MAX_APP_ICON_PX)
                 iconAtRowSize(app.application.loadIcon(context.packageManager), pixels)
             }.getOrNull()
         }
