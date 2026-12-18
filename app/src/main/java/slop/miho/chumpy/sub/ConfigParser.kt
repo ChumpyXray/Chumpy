@@ -63,27 +63,34 @@ object ConfigParser {
         val trimmed = body.trim().removePrefix("\uFEFF").trim()
         if (!trimmed.startsWith("[") && !trimmed.startsWith("{") &&
             !trimmed.startsWith("//") && !trimmed.startsWith("/*")) return null
-        val root = try {
-            lenientJson.parseToJsonElement(trimmed)
-        } catch (_: Exception) {
-            return null
-        }
-        if (root is JsonArray && root.none { it is JsonObject }) {
-            return root.strings().mapNotNull(LinkParsers::parse)
-        }
-        val configs = when (root) {
-            is JsonArray -> root.filterIsInstance<JsonObject>().ifEmpty { return null }
+        val root = runCatching { lenientJson.parseToJsonElement(trimmed) }.getOrNull()
+        val elements = when (root) {
+            is JsonArray -> root
             is JsonObject -> listOf(root)
             else -> return null
         }
-        val naiveProfiles = configs.mapNotNull(NaiveProxyImport::parse)
-        if (configs.none { it.array("outbounds") != null }) return naiveProfiles.ifEmpty { null }
-        val singBoxProfiles = configs.flatMap(SingBoxOutbounds::parse)
-
-        // One config's reading, tag and profile together.
-        val bundles = configs.map { config ->
+        val seenBalancers = HashSet<String>()
+        val emitted = HashMap<String, Int>()
+        val profiles = ArrayList<ProfileEntity>()
+        for (element in elements) {
+            if (element is JsonPrimitive && element.isString) {
+                val link = element.content
+                (LinkParsers.parseHttpProxy(link) ?: LinkParsers.parse(link))?.let(profiles::add)
+                continue
+            }
+            val item = element as? JsonObject ?: continue
+            val config = when {
+                item.array("outbounds") != null -> item
+                item.str("protocol") in PROXY_PROTOCOLS || (item.str("type") != null && item.str("server") != null) ->
+                    JsonObject(mapOf("outbounds" to JsonArray(listOf(item))))
+                else -> {
+                    NaiveProxyImport.parse(item)?.let(profiles::add)
+                    continue
+                }
+            }
+            profiles.addAll(SingBoxOutbounds.parse(config))
             val proxies = proxyOutbounds(config)
-            Bundle(
+            val bundle = Bundle(
                 prefix = config.str("remarks")?.trim()?.ifBlank { null }.orEmpty(),
                 entries = proxies.mapNotNull { outbound ->
                     outboundToProfile(outbound)?.let { outbound.str("tag").orEmpty() to it }
@@ -92,23 +99,6 @@ object ConfigParser {
                 routingRules = routingRulesOf(config),
                 geodataSources = GeodataSources.fromConfig(config),
             )
-        }
-
-        // The list runs in the panel's own order — the configs as they come, a group row
-        // standing where its config stands, its internals riding behind it hidden.
-        //
-        // The panel's own semantics, BetterExclave's: an array element IS one profile —
-        // named by its "remarks" — and when that element's routing carries a surviving
-        // balancer, its outbounds are the balancer's internals, not servers to show:
-        // they are stored hidden (the balancer's members resolve by linkKey, and a solo
-        // config naming the same server un-hides its row) and only the group row stands.
-        // A server filed away hidden that a later config presents on its own is un-hidden
-        // in place, named by that config — the group's tag is a label about the group,
-        // not the server.
-        val seenBalancers = HashSet<String>()
-        val emitted = HashMap<String, Int>()
-        val profiles = ArrayList<ProfileEntity>()
-        for (bundle in bundles) {
             val balancers = balancersOf(bundle)
             for (balancer in balancers) {
                 if (seenBalancers.add(balancer.computeLinkKey())) {
@@ -158,7 +148,7 @@ object ConfigParser {
                 }
             }
         }
-        return (profiles + singBoxProfiles + naiveProfiles).ifEmpty { null }
+        return profiles.ifEmpty { null }
     }
 
     /**
