@@ -143,7 +143,7 @@ class OrbWidget : AppWidgetProvider() {
             ACTION_PICK -> {
                 val profileId = intent.getStringExtra(EXTRA_PROFILE_ID) ?: return
                 goAsyncAction(context) {
-                    pick(context, profileId)
+                    connectionLock.withLock { pick(context, profileId) }
                     repaint(context)
                 }
             }
@@ -165,7 +165,10 @@ class OrbWidget : AppWidgetProvider() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
             try {
-                action()
+                kotlinx.coroutines.withTimeout(8_000L) { action() }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                android.util.Log.e("Chumpy/Widget", "Widget action failed", e)
             } finally {
                 pending.finish()
             }
@@ -351,11 +354,11 @@ class OrbWidget : AppWidgetProvider() {
                     // The app's own connect falls back to the first profile when
                     // nothing stands selected; the widget answers the same way.
                     val connection = ConnectionStore.current(context)
+                    val selected = connection.selectedProfileId?.let { Graph.subscriptions.profileById(it) }
                     val subscriptionId = connection.selectedSubscriptionId
                         ?.takeUnless { it == slop.miho.chumpy.db.STANDALONE_SUBSCRIPTION_ID }
                     val rows = Graph.subscriptions.profilesOf(subscriptionId).first()
-                    val profile = rows.firstOrNull { it.id == connection.selectedProfileId }
-                        ?: rows.firstOrNull { !it.hidden && !it.concealed }
+                    val profile = selected ?: rows.firstOrNull { !it.hidden && !it.concealed }
                     if (profile == null || profile.hidden || profile.concealed) return
                     handOffConfig(context, profile)
                     ChumpyVpnService.startConnect(context)
@@ -437,9 +440,10 @@ class OrbWidget : AppWidgetProvider() {
     private suspend fun currentState(context: Context): TunnelState {
         val client = ChumpyApp.tunnelClient
         if (client.isServiceConnected()) return client.status.value.state
-        return withTimeoutOrNull(STATE_WAIT_MILLIS) {
-            client.status.drop(1).first().state
-        } ?: client.status.value.state
+        withTimeoutOrNull(STATE_WAIT_MILLIS) {
+            while (!client.isServiceConnected()) kotlinx.coroutines.delay(25L)
+        }
+        return client.status.value.state
     }
 
     /**
