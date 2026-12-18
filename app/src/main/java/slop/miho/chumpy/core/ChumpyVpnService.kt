@@ -816,7 +816,7 @@ class ChumpyVpnService : VpnService() {
         )
         val builder = Notification.Builder(this, CHANNEL_ID)
         builder
-            .setSmallIcon(R.drawable.ic_tile_on)
+            .setSmallIcon(R.drawable.ic_notification_vpn)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(intent)
@@ -887,7 +887,7 @@ class ChumpyVpnService : VpnService() {
             Notification.Builder(this, ALERT_CHANNEL_ID)
                 // The fall's own glyph: the disconnected state's, not the running
                 // service's — the banner says what is, not what was.
-                .setSmallIcon(R.drawable.ic_tile_off)
+                .setSmallIcon(R.drawable.ic_notification_vpn)
                 .setContentTitle(getString(titleRes))
                 .setContentText(reason)
                 .setContentIntent(reconnect)
@@ -955,7 +955,7 @@ class ChumpyVpnService : VpnService() {
         manager.notify(
             ALERT_NOTIFICATION_ID,
             Notification.Builder(this, ALERT_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_tile_on)
+                .setSmallIcon(R.drawable.ic_notification_vpn)
                 .setContentTitle(getString(R.string.notif_reconnected_title))
                 .setContentText(getString(R.string.notif_reconnected_text))
                 .setContentIntent(open)
