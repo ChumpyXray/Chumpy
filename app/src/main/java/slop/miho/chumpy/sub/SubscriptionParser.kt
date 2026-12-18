@@ -47,8 +47,11 @@ object SubscriptionParser {
             .filter { it.isNotEmpty() && !it.startsWith('#') }
             .singleOrNull() ?: return null
         if (!trimmed.startsWith("http://", ignoreCase = true) && !trimmed.startsWith("https://", ignoreCase = true)) return null
-        return trimmed
+        return trimmed.takeUnless(::isAuthenticatedHttpProxy)
     }
+
+    internal fun isAuthenticatedHttpProxy(text: String): Boolean =
+        '@' in text && !LinkParsers.parseHttpProxy(text)?.username.isNullOrEmpty()
 
     private fun contentBody(body: String): String {
         val decoded = decodeBody(body)

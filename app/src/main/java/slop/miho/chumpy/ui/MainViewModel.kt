@@ -928,7 +928,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val trimmed = url.trim()
         val isSubscriptionUrl = '\n' !in trimmed && '\r' !in trimmed &&
             (trimmed.startsWith("http://", ignoreCase = true) ||
-                trimmed.startsWith("https://", ignoreCase = true))
+                trimmed.startsWith("https://", ignoreCase = true)) &&
+            !slop.miho.chumpy.sub.SubscriptionParser.isAuthenticatedHttpProxy(trimmed)
         if (!isSubscriptionUrl) {
             addManualProfiles(trimmed, onDone)
             return
