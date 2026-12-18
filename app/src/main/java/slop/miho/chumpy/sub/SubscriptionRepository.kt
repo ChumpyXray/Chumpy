@@ -225,12 +225,15 @@ class SubscriptionRepository(
             require(drafts.isNotEmpty()) { "No recognizable server link found" }
             db.withTransaction {
                 val old = profiles.bySubscriptionOnce(null)
-                val keyed = drafts.associateBy { it.computeLinkKey() }
-                val existing = old.map { it.linkKey }.toSet()
-                val fresh = keyed.filterKeys { it !in existing }.values.toList()
+                // Reuse subscription matching so multiple aliases in one file do not
+                // overwrite each other, even when imported again in a different order.
+                val incoming = stamped(drafts, null, old)
+                val existing = old.mapTo(hashSetOf()) { it.id }
+                val fresh = incoming.filter { it.id !in existing }
+                val byId = incoming.associateBy { it.id }
                 var changed = 0
                 val updated = old.map { row ->
-                    val draft = keyed[row.linkKey]
+                    val draft = byId[row.id]
                     when {
                         draft != null && row.type == ProfileType.BALANCER -> row.copy(
                             balancerMembers = draft.balancerMembers, routingRules = draft.routingRules, geodataSources = draft.geodataSources,
@@ -246,7 +249,7 @@ class SubscriptionRepository(
                 }
                 if (fresh.isNotEmpty() || changed > 0) {
                     val nextOrder = (old.maxOfOrNull { it.order } ?: -1L) + 1
-                    val combined = updated + stamped(fresh, null, oldProfiles = emptyList()).mapIndexed { index, row ->
+                    val combined = updated + fresh.mapIndexed { index, row ->
                         row.copy(order = nextOrder + index)
                     }
                     val referenced = combined.filter { it.type == ProfileType.BALANCER }.flatMap { it.balancerMemberKeys }.toSet()
