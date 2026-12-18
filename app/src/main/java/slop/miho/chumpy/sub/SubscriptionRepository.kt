@@ -268,11 +268,13 @@ class SubscriptionRepository(
                 .map { it.copy(hidden = true) }
             profiles.replaceProfiles(null, (remaining + retained).filter { !it.hidden || it.linkKey in referenced })
         }
+        slop.miho.chumpy.widget.OrbWidget.tell(context)
     }
 
     /** Drops every standalone profile at once — the group's own delete. */
     suspend fun deleteManualProfiles() = withContext(Dispatchers.IO) {
         profiles.replaceProfiles(null, emptyList())
+        slop.miho.chumpy.widget.OrbWidget.tell(context)
     }
 
     /** Stores a measured ping on a profile row, for the list and the home screen. */
