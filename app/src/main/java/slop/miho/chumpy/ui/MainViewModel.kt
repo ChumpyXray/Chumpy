@@ -858,7 +858,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             requestedConnection.delayTestUrl,
                             requestedConnection.customRouting,
                         ),
-                        requestedConnection.routingMode == RoutingMode.GLOBAL && resolvedProfile.routingRules.isNotBlank(),
+                        !requestedConnection.customRouting.enabled && requestedConnection.routingMode == RoutingMode.GLOBAL &&
+                            resolvedProfile.routingRules.isNotBlank(),
                         requestedConnection.customRouting.geodataOverrides,
                         requestedConnection.customRouting.geodataSources,
                     )
