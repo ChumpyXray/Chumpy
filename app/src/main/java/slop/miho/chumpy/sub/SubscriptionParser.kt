@@ -11,6 +11,9 @@ import slop.miho.chumpy.db.computeLinkKey
  * by fetching it, the way Hiddify does.
  */
 object SubscriptionParser {
+    private fun ProfileEntity.configIdentity() =
+        listOf(computeLinkKey(), remarks, routingRules, geodataSources, hidden.toString(), balancerMembers)
+
     /** The parsed profiles, deduplicated, in body order; empty when nothing parsed. */
     fun parse(body: String): List<ProfileEntity> {
         val text = contentBody(body)
@@ -24,7 +27,7 @@ object SubscriptionParser {
         ConfigParser.parse(text)?.let { profiles ->
             // Preserve separately named client configs, but collapse exact repeated profiles.
             return profiles.distinctBy {
-                listOf(it.computeLinkKey(), it.remarks, it.routingRules, it.geodataSources, it.hidden.toString())
+                it.configIdentity()
             }
         }
         // Clash YAML next — panels serve it to Clash-flavoured clients and to anyone
@@ -40,7 +43,7 @@ object SubscriptionParser {
                 ConfigParser.parse(line).orEmpty().asSequence()
             } else sequenceOf(LinkParsers.parseHttpProxy(line) ?: LinkParsers.parse(line)).filterNotNull()
         }.distinctBy {
-            if (hasRecords) listOf(it.computeLinkKey(), it.remarks, it.routingRules, it.geodataSources, it.hidden.toString())
+            if (hasRecords) it.configIdentity()
             else listOf(it.computeLinkKey())
         }.toList()
     }

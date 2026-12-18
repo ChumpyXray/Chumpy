@@ -69,7 +69,7 @@ object ConfigParser {
             is JsonObject -> listOf(root)
             else -> return null
         }
-        val seenBalancers = HashSet<String>()
+        val seenBalancers = HashSet<List<String>>()
         val emitted = HashMap<String, Int>()
         val profiles = ArrayList<ProfileEntity>()
         for (element in elements) {
@@ -103,7 +103,7 @@ object ConfigParser {
             )
             val balancers = balancersOf(bundle)
             for (balancer in balancers) {
-                if (seenBalancers.add(balancer.computeLinkKey())) {
+                if (seenBalancers.add(listOf(balancer.computeLinkKey(), balancer.balancerMembers, bundle.routingRules, bundle.geodataSources))) {
                     profiles.add(balancer.copy(routingRules = bundle.routingRules, geodataSources = bundle.geodataSources))
                 }
             }

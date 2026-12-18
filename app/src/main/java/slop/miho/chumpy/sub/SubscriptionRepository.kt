@@ -348,7 +348,8 @@ class SubscriptionRepository(
                 val candidates = available[keys[index]] ?: return@forEachIndexed
                 val old = candidates.firstOrNull {
                     it.remarks == draft.remarks && (!exactRules ||
-                        it.routingRules == draft.routingRules && it.geodataSources == draft.geodataSources)
+                        it.routingRules == draft.routingRules && it.geodataSources == draft.geodataSources &&
+                            it.balancerMembers == draft.balancerMembers)
                 } ?: return@forEachIndexed
                 matched[index] = old
                 candidates.remove(old)
