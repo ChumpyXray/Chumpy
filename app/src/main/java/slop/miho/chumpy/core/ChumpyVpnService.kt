@@ -417,6 +417,7 @@ class ChumpyVpnService : VpnService() {
         if (intent.action == SERVICE_INTERFACE) super.onBind(intent) else binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         if (intent?.action == ACTION_RESTORE_NOTIFICATION) {
             if (XrayCore.currentStatus().state in setOf(TunnelState.UP, TunnelState.CONNECTING)) {
                 mainHandler.postDelayed({ restoreNotificationIfMissing() }, 250L)
@@ -425,7 +426,6 @@ class ChumpyVpnService : VpnService() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        latestStartId = startId
         // Foreground before anything heavy: the start contract requires it within seconds.
         ensureForeground()
         // Always-on restarts from the OS deliver the VpnService interface action, or null.
@@ -479,8 +479,18 @@ class ChumpyVpnService : VpnService() {
         cancelNotification()
     }
 
+    // Clearing the notification delivers a fresh service start ID without changing
+    // the tunnel command. Resolve it on the same thread as onStartCommand.
+    private fun finishStoppedCommand(command: Int) {
+        mainHandler.post {
+            if (!destroyed && commandGeneration.get() == command && XrayCore.currentStatus().state == TunnelState.DOWN) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelfResult(latestStartId)
+            }
+        }
+    }
+
     private fun startOrReloadVpn() {
-        val serviceStartId = latestStartId
         val generation = commandGeneration.incrementAndGet()
         XrayCore.publish(TunnelStatus(TunnelState.CONNECTING))
         worker.execute {
@@ -528,8 +538,7 @@ class ChumpyVpnService : VpnService() {
                 XrayCore.stopLoop()
                 closeTun()
                 XrayCore.publish(TunnelStatus(TunnelState.DOWN, describe(e)))
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelfResult(serviceStartId)
+                finishStoppedCommand(generation)
             }
         }
     }
@@ -545,7 +554,6 @@ class ChumpyVpnService : VpnService() {
      * (up, or failed) is what the fall notice is edited to say.
      */
     private fun stopVpn(interruptionReason: String? = null, keepTun: Boolean = false, reconnectAfter: Boolean = false) {
-        val serviceStartId = latestStartId
         val generation = commandGeneration.incrementAndGet()
         // The watch goes first: no handover may schedule behind a stop, and one already
         // waiting must die with it — nothing brings the tunnel back from the dead.
@@ -576,8 +584,7 @@ class ChumpyVpnService : VpnService() {
                     announceAutoReconnect = true
                     startOrReloadVpn()
                 } else if (generation == commandGeneration.get()) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelfResult(serviceStartId)
+                    finishStoppedCommand(generation)
                 }
             }
         }
@@ -621,7 +628,7 @@ class ChumpyVpnService : VpnService() {
      * it down properly and says so — the alert's Reconnect is the way back.
      */
     private fun redialCore(generation: Int) {
-        val serviceStartId = latestStartId
+        val command = commandGeneration.get()
         if (generation != watchGeneration.get() || !XrayCore.isRunning) return
         try {
             XrayCore.stopLoop()
@@ -636,8 +643,7 @@ class ChumpyVpnService : VpnService() {
             closeTun()
             XrayCore.publish(TunnelStatus(TunnelState.DOWN, describe(e)))
             notifyInterrupted(describe(e))
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelfResult(serviceStartId)
+            finishStoppedCommand(command)
         }
     }
 
