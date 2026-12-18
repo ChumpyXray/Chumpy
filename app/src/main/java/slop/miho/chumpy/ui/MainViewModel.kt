@@ -1176,9 +1176,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             (targetProfileId == null || it.id == targetProfileId) && (!automatic || it.needsAutomaticPing())
         }
         if (targets.isEmpty()) return
-        // Reserve this session's automatic attempt before asynchronous work can fail or emit.
-        automaticallyCheckedProfiles.addAll(targets.map { it.id })
-        val subscriptionId = selectedSubscriptionId.value?.takeUnless { it == STANDALONE_SUBSCRIPTION_ID }
+        val subscriptionId = targets.first().subscriptionId
+        if (subscriptionId != selectedSubscriptionId.value?.takeUnless { it == STANDALONE_SUBSCRIPTION_ID }) return
         automaticSweep = automaticRequest
         val generation = ++sweepGeneration
         sweepJob?.cancel()
@@ -1194,11 +1193,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // A full sweep stamps its start: every answer older than the stamp is the
                 // last one standing, and the rows strike it through until their own fresh
                 // one lands. A balancer's single-target sweep asks its members alone.
-                pingStartedAt = if (targetProfileId == null) System.currentTimeMillis() else it.pingStartedAt,
+                pingStartedAt = if (targetProfileId == null) System.currentTimeMillis() else null,
                 pingingIds = if (targetProfileId == null) cleared else cleared + targetProfileId,
             )
         }
         sweepJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            var completed = false
             try {
                 val testUrl = connection.value.delayTestUrl
                 val allRows = repository.profilesOf(subscriptionId).first()
@@ -1273,6 +1273,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } finally { results.close() }
                     writer.join()
                 }
+                completed = true
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 Log.e("Chumpy/Ping", "Sweep $generation failed", e)
@@ -1289,9 +1290,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     sweepJob = null
-                    // Only a newly selected subscription needs a follow-up, never this failed queue.
-                    val currentSubscription = selectedSubscriptionId.value?.takeUnless { it == STANDALONE_SUBSCRIPTION_ID }
-                    if (currentCoroutineContext().isActive && currentSubscription != subscriptionId) {
+                    // Pick up new rows and interrupted automatic probes. A failed sweep
+                    // must not recursively restart itself if the database is unavailable.
+                    if (completed && currentCoroutineContext().isActive) {
                         startServerSweep(automatic = true)
                     }
                 }
