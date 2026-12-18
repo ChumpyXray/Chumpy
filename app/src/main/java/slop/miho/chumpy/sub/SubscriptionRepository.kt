@@ -425,8 +425,10 @@ class SubscriptionRepository(
                 return null
             }
             val file = logoFile(id)
-            file.parentFile?.mkdirs()
-            file.writeBytes(bytes)
+            val result = slop.miho.chumpy.data.ImportedFile.replace(
+                file, bytes.inputStream(), bytes.size.toLong(),
+            ) { it.length() == bytes.size.toLong() }
+            if (result != slop.miho.chumpy.data.ImportedFile.Result.SUCCESS) return previousPath
             file.absolutePath
         } catch (e: Exception) {
             if (e is CancellationException) throw e

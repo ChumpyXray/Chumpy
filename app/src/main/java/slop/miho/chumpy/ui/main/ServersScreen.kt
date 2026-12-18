@@ -958,6 +958,7 @@ private fun SubscriptionReportFace(
                     } else {
                         R.drawable.ic_database
                     },
+                    logoVersion = subscription.lastUpdateSuccess,
                     logoPath = subscription.logoPath.takeIf { subscription.id != STANDALONE_SUBSCRIPTION_ID },
                 )
                 if (subscription.url.isNotEmpty()) {
@@ -1028,6 +1029,7 @@ private fun SubscriptionCompactFace(
                 } else {
                     R.drawable.ic_database
                 },
+                logoVersion = subscription?.lastUpdateSuccess ?: 0L,
                 logoPath = subscription?.logoPath?.takeIf { subscription.id != STANDALONE_SUBSCRIPTION_ID },
             )
             if ((subscription?.url?.isNotEmpty()) == true) {
@@ -1058,7 +1060,11 @@ private fun SubscriptionCompactFace(
  * and the panel's own `profile-logo` avatar where it sent one.
  */
 @Composable
-private fun DatabaseTile(iconRes: Int = R.drawable.ic_database, logoPath: String? = null) {
+private fun DatabaseTile(
+    iconRes: Int = R.drawable.ic_database,
+    logoPath: String? = null,
+    logoVersion: Long = 0L,
+) {
     val colors = MaterialTheme.colorScheme
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1067,7 +1073,7 @@ private fun DatabaseTile(iconRes: Int = R.drawable.ic_database, logoPath: String
         modifier = Modifier.size(48.dp),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            val logo = logoPath?.let { rememberLogo(it) }
+            val logo = logoPath?.let { rememberLogo(it, logoVersion) }
             if (logo != null) {
                 Image(
                     bitmap = logo,
@@ -1086,20 +1092,19 @@ private fun DatabaseTile(iconRes: Int = R.drawable.ic_database, logoPath: String
     }
 }
 
-/**
- * A cached subscription logo, decoded off the main thread: PNG natively, SVG through
- * androidsvg — and shelved after, so the disk and the decoders are paid once per file:
- * a recycled row or a re-opened page reads the bitmap it already has. The shelf is
- * keyed by the file's stamp (its path and write time together), so the refresh that
- * rewrites the file drops the stale bitmap out on its own. A file that fails to decode
- * answers null — the tile falls back to its stock icon rather than a hole — and
- * failures are never shelved, so a retry costs only another read.
- */
+// A refresh replaces the image at the same path. Reset the remembered bitmap even
+// when Compose reuses this tile for another subscription or another refresh.
 @Composable
-private fun rememberLogo(path: String): ImageBitmap? =
-    produceState<ImageBitmap?>(initialValue = peekLogo(path), path) {
-        if (value == null) value = withContext(Dispatchers.IO) { decodeLogo(path) }
-    }.value
+private fun rememberLogo(path: String, version: Long): ImageBitmap? {
+    val stamp = "$path@$version"
+    return androidx.compose.runtime.key(stamp) {
+        produceState<ImageBitmap?>(initialValue = Logos[stamp]) {
+            if (value == null) value = withContext(Dispatchers.IO) {
+                decodeLogoBytes(path)?.also { Logos[stamp] = it }
+            }
+        }.value
+    }
+}
 
 /**
  * The decoded logos' shelf: the last 32 bitmaps, served from memory. Subscriptions
@@ -1111,14 +1116,6 @@ private val Logos = java.util.Collections.synchronizedMap(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>): Boolean = size > 32
     },
 )
-
-/** The file's identity on the shelf: its path and its write time in one key. */
-private fun logoStamp(path: String): String = "$path@${File(path).lastModified()}"
-
-private fun peekLogo(path: String): ImageBitmap? = Logos[logoStamp(path)]
-
-private fun decodeLogo(path: String): ImageBitmap? =
-    peekLogo(path) ?: decodeLogoBytes(path)?.also { Logos[logoStamp(path)] = it }
 
 private fun decodeLogoBytes(path: String): ImageBitmap? = try {
     val bytes = File(path).readBytes()
@@ -1935,7 +1932,7 @@ private fun SubscriptionRow(
                     animationSpec = motion.defaultSpatialSpec(),
                     label = "subscription tile corner",
                 )
-                val logo = subscription.logoPath?.let { rememberLogo(it) }
+                val logo = subscription.logoPath?.let { rememberLogo(it, subscription.lastUpdateSuccess) }
                 Box(
                     modifier = Modifier
                         .size(40.dp)
