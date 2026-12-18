@@ -33,23 +33,46 @@ class TunnelClient(context: Context) {
     private var service: ITunnelService? = null
     private var bound = false
 
-    private val callback = object : ITunnelCallback.Stub() {
-        override fun onStateChanged(state: Int, error: String?) {
-            _status.value = TunnelStatus(TunnelState.fromOrdinal(state), error)
-        }
+    private val callbackLock = Any()
+    private var callback: ITunnelCallback? = null
+    @Volatile private var receivedStatus = false
+
+    private fun resetStatus() = synchronized(callbackLock) {
+        callback = null
+        receivedStatus = false
+        _status.value = TunnelStatus()
     }
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             val remote = ITunnelService.Stub.asInterface(binder)
+            val listener = object : ITunnelCallback.Stub() {
+                override fun onStateChanged(state: Int, error: String?) {
+                    synchronized(callbackLock) {
+                        if (callback !== this) return
+                        _status.value = TunnelStatus(TunnelState.fromOrdinal(state), error)
+                        receivedStatus = true
+                    }
+                }
+            }
+            synchronized(callbackLock) {
+                receivedStatus = false
+                callback = listener
+            }
             service = remote
-            call(remote) { it.registerCallback(callback) }
+            call(remote) { it.registerCallback(listener) }
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
             // ":core" died; BIND_AUTO_CREATE brings it back and we reconnect automatically.
             service = null
-            _status.value = TunnelStatus()
+            resetStatus()
+        }
+
+        override fun onBindingDied(name: ComponentName) {
+            if (!bound) return
+            unbind()
+            bind()
         }
     }
 
@@ -67,6 +90,7 @@ class TunnelClient(context: Context) {
         service?.let { remote -> call(remote) { it.unregisterCallback(callback) } }
         context.unbindService(connection)
         service = null
+        resetStatus()
         bound = false
     }
 
@@ -75,7 +99,7 @@ class TunnelClient(context: Context) {
      * already answered, so [status] holds the core's truth rather than the seed. The
      * launcher widget waits on this before trusting the flow's first value.
      */
-    fun isServiceConnected(): Boolean = service != null
+    fun isServiceConnected(): Boolean = service != null && receivedStatus
 
     /**
      * Connect (or reload, if already up) using the config the caller just wrote with
