@@ -656,7 +656,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                         profile.type.name, profile.balancerStrategy,
                                         profile.balancerMemberKeys.distinct().sorted().joinToString("\n"),
                                         profile.routingRules, profile.geodataSources)
-                                    else listOf(profile.computeLinkKey(), profile.routingRules, profile.geodataSources)
+                                    else listOf(profile.linkKey.ifBlank { profile.computeLinkKey() }, profile.routingRules, profile.geodataSources)
                                 }
                         } else rows.filterNot { it.hidden || it.concealed }
                         Triple(
