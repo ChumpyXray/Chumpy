@@ -136,12 +136,15 @@ class PerAppProxyActivity : ControllerActivity() {
                             ConnectionStore.update(this) { settings -> settings.copy(perAppOnly = only) }
                         },
                         onToggleApp = { pkg ->
+                            // Android routes by UID; packages sharing a UID cannot use
+                            // different VPN paths, so reflect the real group in the picker.
+                            val peers = runCatching {
+                                val uid = packageManager.getApplicationInfo(pkg, 0).uid
+                                packageManager.getPackagesForUid(uid)?.toSet()
+                            }.getOrNull().orEmpty().ifEmpty { setOf(pkg) }
                             ConnectionStore.update(this) { settings ->
-                                settings.copy(
-                                    bypassedApps = settings.bypassedApps.let {
-                                        if (pkg in it) it - pkg else it + pkg
-                                    },
-                                )
+                                settings.copy(bypassedApps = if (pkg in settings.bypassedApps)
+                                    settings.bypassedApps - peers else settings.bypassedApps + peers)
                             }
                         },
                         onBack = ::finish,
