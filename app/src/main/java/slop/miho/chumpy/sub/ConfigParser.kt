@@ -344,7 +344,8 @@ object ConfigParser {
     }
 
     private fun canImportHttp(outbound: JsonObject, settings: JsonObject): Boolean {
-        if (outbound.keys.any { it !in setOf("tag", "protocol", "settings", "streamSettings") }) return false
+        if (outbound.keys.any { it !in setOf("tag", "protocol", "settings", "streamSettings", "mux") }) return false
+        if ("mux" in outbound && outbound.obj("mux")?.get("enabled") != JsonPrimitive(false)) return false
         val headers = settings["headers"]
         if (headers != null && (headers !is JsonObject || headers.isNotEmpty())) return false
         if (settings.str("address") == null) {
