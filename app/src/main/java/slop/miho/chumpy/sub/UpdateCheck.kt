@@ -124,9 +124,9 @@ object UpdateCheck {
                     try {
                         response.use {
                             if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
-                            val bytes = it.body?.byteStream()?.use { stream ->
+                            val bytes = it.body.byteStream().use { stream ->
                                 readNBytes(stream, MAX_BODY_BYTES)
-                            } ?: throw IOException("Empty release body")
+                            }
                             if (continuation.isActive) continuation.resume(bytes.toString(Charsets.UTF_8))
                         }
                     } catch (failure: Exception) {
@@ -187,10 +187,26 @@ object UpdateCheck {
         target: File,
         tunnelUp: () -> Boolean,
         onProgress: (percent: Int) -> Unit,
+    ): File = try {
+        downloadOnce(release, target, tunnelUp, onProgress, resume = true)
+    } catch (_: InvalidResume) {
+        downloadOnce(release, target, tunnelUp, onProgress, resume = false)
+    }
+
+    private class InvalidResume : IOException("Invalid APK resume response")
+
+    private suspend fun downloadOnce(
+        release: UpdateRelease,
+        target: File,
+        tunnelUp: () -> Boolean,
+        onProgress: (Int) -> Unit,
+        resume: Boolean,
     ): File = suspendCancellableCoroutine { continuation ->
         target.parentFile?.mkdirs()
         val temp = partialOf(target)
-        val resumeFrom = temp.takeIf { it.isFile }?.length() ?: 0L
+        val resumeFrom = temp.length().takeIf {
+            resume && (release.apkSize <= 0L || it < release.apkSize)
+        } ?: 0L
         val request = Request.Builder()
             .url(release.apkUrl)
             .apply { if (resumeFrom > 0L) header("Range", "bytes=$resumeFrom-") }
@@ -205,19 +221,23 @@ object UpdateCheck {
             override fun onResponse(call: Call, response: Response) {
                 try {
                     response.use {
-                        if (it.code == 416) throw IOException("Range not satisfiable")
+                        if (it.code == 416 && resumeFrom > 0) throw InvalidResume()
                         if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
                         // A server echoing the range keeps the partial's bytes and appends;
                         // one ignoring it starts the story over, and the fresh stream must
                         // not land on top of the old half.
                         val resuming = resumeFrom > 0L && it.code == 206
-                        val bodyLength = it.body?.contentLength() ?: -1L
+                        if (it.code == 206 && (!resuming ||
+                            it.header("Content-Range")?.startsWith("bytes $resumeFrom-") != true)
+                        ) throw InvalidResume()
+                        val bodyLength = it.body.contentLength()
                         val total = when {
+                            release.apkSize > 0 -> release.apkSize
                             resuming && bodyLength >= 0 -> resumeFrom + bodyLength
                             bodyLength >= 0 -> bodyLength
                             else -> release.apkSize
                         }
-                        val input = it.body?.byteStream() ?: throw IOException("Empty APK body")
+                        val input = it.body.byteStream()
                         java.io.FileOutputStream(temp, resuming).use { output ->
                             val buffer = ByteArray(64 * 1024)
                             var copied = if (resuming) resumeFrom else 0L
@@ -225,11 +245,12 @@ object UpdateCheck {
                                 if (!continuation.isActive) throw IOException("Cancelled")
                                 val count = input.read(buffer)
                                 if (count < 0) break
+                                if (total > 0 && copied + count > total) throw IOException("APK larger than expected")
                                 output.write(buffer, 0, count)
                                 copied += count
                                 if (total > 0) onPercent(copied, total, onProgress)
                             }
-                            if (copied == 0L) throw IOException("Empty APK body")
+                            if (copied == 0L || (total > 0 && copied != total)) throw IOException("Incomplete APK")
                         }
                         if (!temp.renameTo(target)) throw IOException("Could not finalize the APK")
                     }
