@@ -231,8 +231,17 @@ object ConfigParser {
             else -> return listOf(outbound)
         }
         val endpoints = settings.array(key) ?: return listOf(outbound)
-        if (endpoints.size <= 1) return listOf(outbound)
-        return endpoints.arrayOfObjects().map { endpoint ->
+        return endpoints.arrayOfObjects().flatMap { endpoint ->
+            val users = endpoint["users"]
+            when {
+                users == null -> listOf(endpoint)
+                users !is JsonArray -> emptyList()
+                users.isEmpty() -> listOf(endpoint)
+                else -> users.arrayOfObjects().map { account ->
+                    JsonObject(endpoint + ("users" to JsonArray(listOf(account))))
+                }
+            }
+        }.map { endpoint ->
             val single = JsonObject(settings + (key to JsonArray(listOf(endpoint))))
             JsonObject(outbound + ("settings" to single))
         }
