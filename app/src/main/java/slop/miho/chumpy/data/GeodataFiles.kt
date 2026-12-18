@@ -91,15 +91,26 @@ internal object GeodataFiles {
                 val sourceHash = MessageDigest.getInstance("SHA-256")
                     .digest(customUrl.toByteArray()).joinToString("") { "%02x".format(it) }
                 val catalog = catalogFile(context, customUrl)
-                val catalogFresh = catalog.isFile && catalog.length() in 1..MAX_SOURCE_BYTES &&
-                    System.currentTimeMillis() - catalog.lastModified() in 0..86_400_000L
+                val hasCatalog = catalog.isFile && catalog.length() in 1..MAX_SOURCE_BYTES
+                val catalogFresh = hasCatalog && System.currentTimeMillis() - catalog.lastModified() in 0..86_400_000L
                 if (!catalogFresh) {
                     val temporary = File.createTempFile("catalog-", ".part", directory)
                     try {
-                        fetchCatalog(customUrl, temporary)
-                        temporary.inputStream().use { GeodataFiles.categories(it, MAX_SOURCE_BYTES) }
-                        java.nio.file.Files.move(temporary.toPath(), catalog.toPath(),
-                            java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                        val fetched = try {
+                            fetchCatalog(customUrl, temporary)
+                            true
+                        } catch (failure: IOException) {
+                            if (!hasCatalog) throw failure
+                            // Only reuse this URL's catalog. The normal selection below
+                            // still verifies every requested category before startup.
+                            android.util.Log.w("Chumpy/Geodata", "Catalog offline, verifying cached data")
+                            false
+                        }
+                        if (fetched) {
+                            temporary.inputStream().use { GeodataFiles.categories(it, MAX_SOURCE_BYTES) }
+                            java.nio.file.Files.move(temporary.toPath(), catalog.toPath(),
+                                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                        }
                     } finally {
                         temporary.delete()
                     }
