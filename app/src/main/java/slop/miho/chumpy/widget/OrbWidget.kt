@@ -349,20 +349,33 @@ class OrbWidget : AppWidgetProvider() {
         }
     }
 
+    private suspend fun selectedProfile(context: Context): slop.miho.chumpy.db.ProfileEntity? {
+        val connection = ConnectionStore.current(context)
+        val repository = Graph.subscriptions
+        val standalone = slop.miho.chumpy.db.STANDALONE_SUBSCRIPTION_ID
+        val requested = connection.selectedSubscriptionId
+        connection.selectedProfileId?.let { repository.profileById(it) }?.let { selected ->
+            if ((selected.subscriptionId ?: standalone) == requested && !selected.hidden && !selected.concealed) {
+                return selected
+            }
+        }
+        val subscriptions = repository.subscriptions().first()
+        val group = when {
+            requested == standalone && repository.manualProfileCount.first() > 0 -> standalone
+            subscriptions.any { it.id == requested } -> requested
+            else -> subscriptions.minByOrNull { !it.pinned }?.id
+        }
+        val visible = repository.profilesOf(group?.takeUnless { it == standalone }).first()
+            .filterNot { it.hidden || it.concealed }
+        return visible.firstOrNull { it.id == connection.selectedProfileId }
+            ?: visible.minWithOrNull(connection.serversSort.comparator())
+    }
+
     private suspend fun connectSelected(context: Context) {
-                if (CoreConfigFile.has(context) && VpnService.prepare(context) == null) {
-                    // The app's own connect falls back to the first profile when
-                    // nothing stands selected; the widget answers the same way.
-                    val connection = ConnectionStore.current(context)
-                    val selected = connection.selectedProfileId?.let { Graph.subscriptions.profileById(it) }
-                    val subscriptionId = connection.selectedSubscriptionId
-                        ?.takeUnless { it == slop.miho.chumpy.db.STANDALONE_SUBSCRIPTION_ID }
-                    val rows = Graph.subscriptions.profilesOf(subscriptionId).first()
-                    val profile = selected ?: rows.firstOrNull { !it.hidden && !it.concealed }
-                    if (profile == null || profile.hidden || profile.concealed) return
-                    handOffConfig(context, profile)
-                    ChumpyVpnService.startConnect(context)
-                }
+        if (!CoreConfigFile.has(context) || VpnService.prepare(context) != null) return
+        val profile = selectedProfile(context) ?: return
+        handOffConfig(context, profile)
+        ChumpyVpnService.startConnect(context)
     }
 
     /**
@@ -467,8 +480,7 @@ class OrbWidget : AppWidgetProvider() {
                 )
             }
         }
-        val connection = ConnectionStore.current(context)
-        val profile = connection.selectedProfileId?.let { Graph.subscriptions.profileById(it) }
+        val profile = selectedProfile(context)
         val subscription = profile?.subscriptionId?.let { Graph.subscriptions.subscriptionById(it) }
         val name = profile?.remarks.orEmpty()
             .ifEmpty { if (mask) "" else profile?.server.orEmpty() }
