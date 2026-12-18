@@ -22,7 +22,7 @@ object ClashYamlParser {
 
     /** The profiles found in the `proxies:` list, deduplicated; null when it is not one. */
     fun parse(body: String): List<ProfileEntity>? {
-        if (!PROXIES_KEY.containsMatchIn(body)) return null
+        if (!PROXIES_KEY.containsMatchIn(body) && !(body.trimStart().startsWith("{") && "\"proxies\"" in body)) return null
         val root = runCatching { MiniYaml.parse(body.trim().removePrefix("\uFEFF")) as? Map<*, *> }.getOrNull() ?: return null
         @Suppress("UNCHECKED_CAST")
         val proxies = root["proxies"] as? List<Any?> ?: return null
@@ -164,7 +164,30 @@ private object MiniYaml {
     private class Line(val indent: Int, val text: String)
 
     fun parse(body: String): Any? {
-        val lines = body.lines().mapNotNull(::strip).filterNot { it.text == "---" || it.text == "..." }
+        val lines = mutableListOf<Line>()
+        var depth = 0
+        val pending = StringBuilder()
+        var indent = 0
+        for (line in body.lineSequence().mapNotNull(::strip)) {
+            if (depth == 0) {
+                if (line.text == "---" || line.text == "...") continue
+                val item = line.text.removePrefix("- ").trimStart()
+                val value = item.substringAfter(':', "").trimStart()
+                if (item.firstOrNull() !in listOf('{', '[') && value.firstOrNull() !in listOf('{', '[')) {
+                    lines.add(line)
+                    continue
+                }
+                indent = line.indent
+            } else pending.append(' ')
+            pending.append(line.text)
+            depth = scan(line.text, depth)
+            if (depth == 0) {
+                lines.add(Line(indent, pending.toString()))
+                pending.clear()
+            }
+        }
+        require(depth == 0) { "Unterminated flow collection" }
+        if (lines.size == 1 && lines.first().text.startsWith("{")) return scalar(lines.first().text)
         if (lines.isEmpty()) return null
         require(lines.all { it.indent <= 128 }) { "YAML nesting is too deep" }
         return block(Cursor(lines, 0), lines.first().indent)
@@ -218,7 +241,7 @@ private object MiniYaml {
                 cursor.index++
                 items += cursor.peek()?.takeIf { it.indent > indent }?.let { block(cursor, it.indent) }
             } else {
-                val content = line.text.removePrefix("- ")
+                val content = line.text.removePrefix("- ").trimStart()
                 if (content.startsWith("{") && content.endsWith("}")) {
                     cursor.index++
                     items += scalar(content)
@@ -298,8 +321,13 @@ private object MiniYaml {
 
     private fun delimiters(text: String, target: Char): List<Int> {
         val positions = mutableListOf<Int>()
+        require(scan(text, 0, target, positions) == 0) { "Unterminated YAML value" }
+        return positions
+    }
+
+    private fun scan(text: String, initial: Int, target: Char? = null, positions: MutableList<Int>? = null): Int {
         var quote: Char? = null
-        var depth = 0
+        var depth = initial
         var index = 0
         while (index < text.length) {
             val char = text[index]
@@ -313,13 +341,13 @@ private object MiniYaml {
                 char == '\'' || char == '"' -> quote = char
                 char == '[' || char == '{' -> depth++
                 char == ']' || char == '}' -> depth--
-                char == target && depth == 0 -> positions.add(index)
+                char == target && depth == 0 -> positions?.add(index)
             }
             require(depth in 0..64) { "YAML nesting is too deep" }
             index++
         }
-        require(quote == null && depth == 0) { "Unterminated YAML value" }
-        return positions
+        require(quote == null) { "Unterminated YAML value" }
+        return depth
     }
 
     private fun unquote(text: String): String = when {
