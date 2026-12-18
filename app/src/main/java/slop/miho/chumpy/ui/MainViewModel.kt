@@ -1204,18 +1204,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     REGULAR_PING_CONCURRENCY
                 }
-                Log.i("Chumpy/Ping", "Sweep $generation started: automatic=$automatic, targets=${targets.size}, probes=${profiles.size}, parallelism=$parallelism")
+                val queue = withContext(Dispatchers.Default) { serverProbeQueue(profiles) }
+                Log.i("Chumpy/Ping", "Sweep $generation started: automatic=$automatic, targets=${targets.size}, probes=${queue.size}, parallelism=$parallelism")
                 val largeList = parallelism > REGULAR_PING_CONCURRENCY
-                val retryTimeout = targetProfileId != null || profiles.size <= REGULAR_PING_CONCURRENCY
-                val queue = if (automatic) profiles else withContext(Dispatchers.Default) {
-                    profiles.sortedBy { profile ->
-                        when {
-                            (profile.testDelayMillis ?: -1) >= 0 -> 0
-                            profile.lastTestAt == null -> 1
-                            else -> 2
-                        }
-                    }
-                }
+                val retryTimeout = targetProfileId != null || queue.size <= REGULAR_PING_CONCURRENCY
                 coroutineScope {
                     val results = Channel<Pair<String, Long?>>(Channel.UNLIMITED)
                     val writer = launch {
@@ -1250,13 +1242,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         List(minOf(queue.size, parallelism)) {
                             launch {
                                 while (currentCoroutineContext().isActive) {
-                                    val profile = queue.getOrNull(next.getAndIncrement()) ?: break
+                                    val aliases = queue.getOrNull(next.getAndIncrement()) ?: break
+                                    val profile = aliases.first()
                                     val measured = if (largeList) {
                                         measureServerDelay(profile, testUrl, retryTimeout)
                                     } else {
                                         regularPingSemaphore.withPermit { measureServerDelay(profile, testUrl, retryTimeout) }
                                     }
-                                    results.send(profile.id to measured)
+                                    for (alias in aliases) results.send(alias.id to measured)
                                 }
                             }
                         }.joinAll()
@@ -1670,3 +1663,14 @@ internal suspend fun refreshSubscriptionsForUpgrade(
         }
     }
 }
+
+// buildTest uses only the outbound. Keep the aliases separate in storage and share
+// one sample per endpoint within this sweep, never across networks or refreshes.
+internal fun serverProbeQueue(profiles: List<ProfileEntity>): List<List<ProfileEntity>> =
+    profiles.sortedBy {
+        when {
+            (it.testDelayMillis ?: -1) >= 0 -> 0
+            it.lastTestAt == null -> 1
+            else -> 2
+        }
+    }.groupBy { it.linkKey.ifBlank { it.computeLinkKey() } }.values.toList()
