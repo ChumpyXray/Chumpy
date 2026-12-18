@@ -298,13 +298,20 @@ object LinkParsers {
             server = uri.idnHost,
             serverPort = uri.port,
         )
-        val userInfo = uri.rawUserInfo.orEmpty()
-        return if (userInfo.contains(":")) {
-            profile.copy(username = decodeURIComponent(userInfo.substringBefore(":")),
-                password = decodeURIComponent(userInfo.substringAfter(":")))
-        } else {
-            profile
+        val userInfo = uri.rawUserInfo ?: return profile
+        if (':' in userInfo) {
+            val username = decodeURIComponent(userInfo.substringBefore(':'))
+            if (username.isEmpty()) return null
+            return profile.copy(username = username, password = decodeURIComponent(userInfo.substringAfter(':')))
         }
+        val literal = decodeURIComponent(userInfo)
+        val decoded = LinkUtils.decodeBase64(literal)?.takeIf {
+            ':' in it && '\uFFFD' !in it && it.none(Char::isISOControl)
+        }
+        return if (decoded != null) {
+            if (decoded.startsWith(':')) return null
+            profile.copy(username = decoded.substringBefore(':'), password = decoded.substringAfter(':'))
+        } else profile.copy(username = literal)
     }
 
     // ------------------------------------------------------------------ hysteria2
