@@ -92,8 +92,10 @@ object ConfigParser {
             val proxies = proxyOutbounds(config)
             val bundle = Bundle(
                 prefix = config.str("remarks")?.trim()?.ifBlank { null }.orEmpty(),
-                entries = proxies.mapNotNull { outbound ->
-                    outboundToProfile(outbound)?.let { outbound.str("tag").orEmpty() to it }
+                entries = proxies.flatMap { outbound ->
+                    expandEndpoints(outbound).mapNotNull { candidate ->
+                        outboundToProfile(candidate)?.let { outbound.str("tag").orEmpty() to it }
+                    }
                 },
                 balancerSpecs = config.obj("routing")?.array("balancers")?.arrayOfObjects().orEmpty(),
                 routingRules = routingRulesOf(config),
@@ -216,6 +218,23 @@ object ConfigParser {
 
     private fun proxyOutbounds(config: JsonObject): List<JsonObject> =
         config.array("outbounds")?.arrayOfObjects().orEmpty().filter { it.str("protocol") in PROXY_PROTOCOLS }
+
+    // Split the nested dialect before validating each endpoint, keeping the
+    // outbound tag intact for routing selectors and all stream options shared.
+    private fun expandEndpoints(outbound: JsonObject): List<JsonObject> {
+        val settings = outbound.obj("settings") ?: return listOf(outbound)
+        val key = when (outbound.str("protocol")) {
+            "vless", "vmess" -> "vnext"
+            "trojan", "shadowsocks", "socks", "http" -> "servers"
+            else -> return listOf(outbound)
+        }
+        val endpoints = settings.array(key) ?: return listOf(outbound)
+        if (endpoints.size <= 1) return listOf(outbound)
+        return endpoints.arrayOfObjects().map { endpoint ->
+            val single = JsonObject(settings + (key to JsonArray(listOf(endpoint))))
+            JsonObject(outbound + ("settings" to single))
+        }
+    }
 
     /** One outbound as a profile draft; null when its endpoint does not hold together. */
     private fun outboundToProfile(outbound: JsonObject): ProfileEntity? {
