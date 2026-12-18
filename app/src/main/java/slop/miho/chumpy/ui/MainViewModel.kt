@@ -649,7 +649,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val sort = sortMode.comparator()
                         val displayed = if (selection.hideDuplicateProfiles) {
                             rows.filterNot { it.hidden || it.concealed }
-                                .sortedByDescending { it.id == selectedProfileId || it.pinned }
+                                .sortedByDescending { if (it.id == selectedProfileId) 2 else if (it.pinned) 1 else 0 }
                                 .distinctBy { profile ->
                                     if (profile.type == ProfileType.BALANCER) listOf(
                                         profile.type.name, profile.balancerStrategy,
