@@ -31,7 +31,7 @@ import slop.miho.chumpy.data.ServersSort
 import slop.miho.chumpy.data.ThemeMode
 import slop.miho.chumpy.data.comparator
 import slop.miho.chumpy.db.ProfileType
-import slop.miho.chumpy.db.balancerMemberKeys
+import slop.miho.chumpy.db.resolveBalancerMembers
 import slop.miho.chumpy.ui.components.splitLeadingFlag
 import slop.miho.chumpy.ui.theme.orbWidgetColors
 import slop.miho.chumpy.xray.RoutingMode
@@ -408,10 +408,7 @@ class OrbWidget : AppWidgetProvider() {
         val connection = ConnectionStore.current(context)
         val mask = SettingsStore.settings(context).value.maskAddresses
         val members = if (profile.type == ProfileType.BALANCER) {
-            val keys = profile.balancerMemberKeys.toSet()
-            val rows = repository.profilesOf(profile.subscriptionId).first()
-            val resolved = rows.filter { it.type != ProfileType.BALANCER && it.linkKey in keys }
-            resolved.ifEmpty { rows.filter { it.type != ProfileType.BALANCER } }
+            profile.resolveBalancerMembers(repository.profilesOf(profile.subscriptionId).first())
         } else {
             emptyList()
         }

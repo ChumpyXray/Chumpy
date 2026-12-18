@@ -77,6 +77,7 @@ import slop.miho.chumpy.db.ProfileType
 import slop.miho.chumpy.db.STANDALONE_SUBSCRIPTION_ID
 import slop.miho.chumpy.db.SubscriptionEntity
 import slop.miho.chumpy.db.balancerMemberKeys
+import slop.miho.chumpy.db.resolveBalancerMembers
 import slop.miho.chumpy.db.displayLabel
 import slop.miho.chumpy.sub.SubscriptionRepository
 import slop.miho.chumpy.xray.XrayConfigBuilder
@@ -843,20 +844,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         ?: throw IllegalStateException("Selected server no longer exists")
                     require(resolvedProfile.type != ProfileType.NAIVE) { app.getString(R.string.error_naive_original_core) }
                     require(!resolvedProfile.hidden && !resolvedProfile.concealed) { "Selected server is hidden" }
-                    // A balancer's members are resolved against the store, not the screen's
-                    // list — the screen hides the members, the store keeps them: linkKeys from
-                    // the column, rows from the subscription. A balancer whose members have all
-                    // fallen away degrades to the whole subscription — still a pick, just a
-                    // wider one.
                     val members = if (resolvedProfile.type == ProfileType.BALANCER) {
-                        val keys = resolvedProfile.balancerMemberKeys.toSet()
-                        val rows = repository
-                            .profilesOf(resolvedProfile.subscriptionId)
-                            .first()
-                        val resolved = rows.filter {
-                            it.type != ProfileType.BALANCER && it.type != ProfileType.NAIVE && it.linkKey in keys
-                        }
-                        resolved.ifEmpty { rows.filter { it.type != ProfileType.BALANCER && it.type != ProfileType.NAIVE } }
+                        resolvedProfile.resolveBalancerMembers(repository.profilesOf(resolvedProfile.subscriptionId).first())
                     } else {
                         emptyList()
                     }
@@ -1204,9 +1193,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val allRows = repository.profilesOf(subscriptionId).first()
                 val balancers = targets.filter { it.type == ProfileType.BALANCER }
                     .associateWith { balancer ->
-                        val keys = balancer.balancerMemberKeys.toSet()
-                        val members = allRows.filter { it.type != ProfileType.BALANCER && it.linkKey in keys }
-                        members.ifEmpty { allRows.filter { it.type != ProfileType.BALANCER } }
+                        balancer.resolveBalancerMembers(allRows)
                     }
                 val profiles = (targets.filter { it.type != ProfileType.BALANCER } + balancers.values.flatten())
                     .distinctBy { it.id }

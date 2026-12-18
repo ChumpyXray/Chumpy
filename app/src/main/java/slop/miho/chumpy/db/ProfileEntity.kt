@@ -231,3 +231,12 @@ fun ProfileEntity.computeLinkKey(): String {
 /** The balancer's member linkKeys, in column order. */
 val ProfileEntity.balancerMemberKeys: List<String>
     get() = balancerMembers.split('\n').filter { it.isNotBlank() }
+
+/** A named group must never silently widen to unrelated endpoints. */
+internal fun ProfileEntity.resolveBalancerMembers(rows: List<ProfileEntity>): List<ProfileEntity> {
+    val keys = balancerMemberKeys.toSet()
+    return rows.filter {
+        it.subscriptionId == subscriptionId && it.type != ProfileType.BALANCER &&
+            it.type != ProfileType.NAIVE && (keys.isEmpty() || it.linkKey in keys)
+    }
+}
