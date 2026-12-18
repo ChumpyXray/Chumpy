@@ -389,7 +389,7 @@ object ConfigParser {
             )
             if (security == REALITY) {
                 result = result.copy(
-                    publicKey = secure.str("publicKey").orEmpty(),
+                    publicKey = secure.str("publicKey")?.ifBlank { null } ?: secure.str("password").orEmpty(),
                     shortId = secure.str("shortId").orEmpty(),
                     spiderX = secure.str("spiderX").orEmpty(),
                 )
@@ -397,7 +397,7 @@ object ConfigParser {
         }
 
         when (result.network) {
-            "tcp", "raw" -> stream.obj("tcpSettings")?.obj("header")?.let { header ->
+            "tcp", "raw" -> (stream.obj("tcpSettings") ?: stream.obj("rawSettings"))?.obj("header")?.let { header ->
                 if (header.str("type") == "http") {
                     val request = header.obj("request")
                     result = result.copy(
@@ -435,7 +435,7 @@ object ConfigParser {
                 )
             }
 
-            "xhttp", "splithttp" -> stream.obj("xhttpSettings")?.let { xhttp ->
+            "xhttp", "splithttp" -> (stream.obj("xhttpSettings") ?: stream.obj("splithttpSettings"))?.let { xhttp ->
                 result = result.copy(
                     host = xhttp.str("host").orEmpty(),
                     path = xhttp.str("path").orEmpty(),
