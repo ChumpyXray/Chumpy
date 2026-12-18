@@ -113,8 +113,10 @@ object HappSpoof {
             global.incy -> SpoofMode.INCY
             else -> SpoofMode.HAPP
         }
-        if (mode == SpoofMode.OFF) return null
         val base = global ?: fallback ?: return null
+        // The native Chumpy identity can send the same stable HWID without pretending
+        // to be another client. Disabling HWID still leaves a plain native request.
+        if (mode == SpoofMode.OFF && !(settings.sendHwid ?: base.sendHwid)) return null
         val incy = mode == SpoofMode.INCY
         return base.copy(
             appVersion = settings.appVersion?.takeIf { it.isNotBlank() }
@@ -129,7 +131,8 @@ object HappSpoof {
             deviceModel = settings.deviceModel?.takeIf { it.isNotBlank() } ?: base.deviceModel,
             locale = settings.locale?.takeIf { it.isNotBlank() } ?: base.locale,
             sendHwid = settings.sendHwid ?: base.sendHwid,
-            userAgentOverride = settings.userAgent?.takeIf { it.isNotBlank() },
+            userAgentOverride = settings.userAgent?.takeIf { it.isNotBlank() }
+                ?: "Chumpy/${BuildConfig.VERSION_NAME}".takeIf { mode == SpoofMode.OFF },
         )
     }
 
