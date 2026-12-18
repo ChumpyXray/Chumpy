@@ -161,7 +161,8 @@ private enum class PerAppPage(override val icon: Int, override val label: Int) :
 private data class AppEntry(
     val packageName: String,
     val label: String,
-    val icon: ImageBitmap,
+    val application: android.content.pm.ApplicationInfo,
+    val system: Boolean,
 )
 
 @Composable
@@ -279,9 +280,11 @@ private fun AppsPage(
     // order only settles again on the next visit.
     val initialBypassed = remember { bypassed }
     var search by rememberSaveable { mutableStateOf("") }
-    val matching = remember(apps, search) {
+    var showSystemApps by rememberSaveable { mutableStateOf(false) }
+    val matching = remember(apps, search, showSystemApps, bypassed) {
         val query = search.trim()
-        apps.filter { it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true) }
+        apps.filter { (!it.system || showSystemApps || it.packageName in bypassed) &&
+            (it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true)) }
     }
     val selected = remember(matching) { matching.filter { it.packageName in initialBypassed } }
     val rest = remember(matching) { matching.filter { it.packageName !in initialBypassed } }
@@ -351,6 +354,14 @@ private fun AppsPage(
                 )
             },
         ) {
+            item(key = "system apps") {
+                SettingsGroup({
+                    ToggleRow(title = stringResource(R.string.per_app_system_apps),
+                        supporting = stringResource(R.string.per_app_system_apps_hint),
+                        icon = R.drawable.ic_apps, checked = showSystemApps,
+                        onChange = { showSystemApps = it }, leadingTile = true)
+                })
+            }
             item(key = "app search") {
                 OutlinedTextField(
                     value = search,
@@ -648,8 +659,24 @@ private fun AppIcon(app: AppEntry, active: Boolean) {
         animationSpec = motion.defaultEffectsSpec(),
         label = "app icon alpha",
     )
+    val context = LocalContext.current
+    val bitmap by produceState<ImageBitmap?>(null, app.application) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val pixels = (40 * context.resources.displayMetrics.density).toInt().coerceIn(40, MAX_APP_ICON_PX)
+                iconAtRowSize(app.application.loadIcon(context.packageManager), pixels)
+            }.getOrNull()
+        }
+    }
+    val image = bitmap
+    if (image == null) {
+        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_apps), contentDescription = null)
+        }
+        return
+    }
     Image(
-        bitmap = app.icon,
+        bitmap = image,
         contentDescription = null,
         colorFilter = ColorMatrixColorFilter(
             ColorMatrix().apply { setToSaturation(saturation) },
@@ -676,21 +703,17 @@ private fun sectionShape(
 /** Every launchable app except ourselves — we're already outside the tunnel. */
 private fun installedApps(context: Context): List<AppEntry> {
     val pm = context.packageManager
-    val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    val television = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
-    val iconPixels = (40 * context.resources.displayMetrics.density).toInt().coerceIn(40, MAX_APP_ICON_PX)
-    return (pm.queryIntentActivities(launcher, 0) + pm.queryIntentActivities(television, 0))
-        .distinctBy { it.activityInfo.packageName }
-        .mapNotNull { info ->
-            val pkg = info.activityInfo.packageName
-            if (pkg == context.packageName) return@mapNotNull null
-            AppEntry(
-                packageName = pkg,
-                label = info.loadLabel(pm).toString(),
-                icon = iconAtRowSize(info.loadIcon(pm), iconPixels),
-            )
+    return pm.getInstalledApplications(0)
+        .asSequence()
+        .filter { it.packageName != context.packageName }
+        .map { info ->
+            AppEntry(info.packageName,
+                runCatching { info.loadLabel(pm).toString() }.getOrDefault(info.packageName), info,
+                info.flags and (android.content.pm.ApplicationInfo.FLAG_SYSTEM or
+                    android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0)
         }
         .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+        .toList()
 }
 
 /**

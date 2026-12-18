@@ -426,4 +426,6 @@
     <string name="local_proxy_port">Local SOCKS port (1024 to 65535)</string>
     <string name="local_port_reconnect">Applies on the next VPN connection. Turn off random selection to use the specified port.</string>
     <string name="error_naive_original_core">NaiveProxy is not supported by this Xray core. Choose another server.</string>
+    <string name="per_app_system_apps">Show system apps</string>
+    <string name="per_app_system_apps_hint">Include Android services and preinstalled apps</string>
 </resources>
