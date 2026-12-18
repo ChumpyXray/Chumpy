@@ -65,15 +65,16 @@ fun CardMenu(
 @Composable
 fun CardCallout(
     expanded: Boolean,
+    onDismissRequest: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     CardPopup(
         expanded = expanded,
-        onDismissRequest = {},
+        onDismissRequest = onDismissRequest ?: {},
         // Over the card, as an ask's label belongs; below only when above has no room.
         aboveFirst = true,
         settle = false,
-        properties = PopupProperties(focusable = false),
+        properties = PopupProperties(focusable = onDismissRequest != null),
         content = content,
     )
 }

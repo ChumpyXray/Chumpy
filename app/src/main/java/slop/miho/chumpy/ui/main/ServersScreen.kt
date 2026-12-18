@@ -730,7 +730,7 @@ private fun SubscriptionAnnouncementChip(text: String, enabled: Boolean) {
                 if (enabled) shown = !shown
             },
         )
-        CardCallout(expanded = shown && enabled) {
+        CardCallout(expanded = shown && enabled, onDismissRequest = { shown = false }) {
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodyMedium,
