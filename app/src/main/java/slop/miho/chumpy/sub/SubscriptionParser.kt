@@ -30,11 +30,19 @@ object SubscriptionParser {
         // Clash YAML next — panels serve it to Clash-flavoured clients and to anyone
         // whose UA happens to carry a keyword they recognise.
         ClashYamlParser.parse(text)?.let { return it.distinctBy { it.computeLinkKey() } }
-        val profiles = text.lineSequence().mapNotNull { line ->
-            LinkParsers.parseHttpProxy(line) ?: LinkParsers.parse(line)
-        }
-        // Identical servers repeated in one body collapse to the first occurrence.
-        return profiles.distinctBy { it.computeLinkKey() }.toList()
+        // Some exports contain one complete JSON object per line, interspersed
+        // with links. Never treat a pretty-printed config's inner rows as exports.
+        val lines = text.lineSequence().map(String::trim)
+        val hasRecords = lines.any { it.startsWith('{') && it.endsWith('}') } &&
+            lines.none { it == "{" || it == "[" }
+        return lines.flatMap { line ->
+            if (hasRecords && line.startsWith('{') && line.endsWith('}')) {
+                ConfigParser.parse(line).orEmpty().asSequence()
+            } else sequenceOf(LinkParsers.parseHttpProxy(line) ?: LinkParsers.parse(line)).filterNotNull()
+        }.distinctBy {
+            if (hasRecords) listOf(it.computeLinkKey(), it.remarks, it.routingRules, it.geodataSources, it.hidden.toString())
+            else listOf(it.computeLinkKey())
+        }.toList()
     }
 
     /**
