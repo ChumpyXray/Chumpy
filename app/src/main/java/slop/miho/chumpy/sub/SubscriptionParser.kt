@@ -59,11 +59,19 @@ object SubscriptionParser {
 
     internal fun decodeBody(body: String): String {
         val trimmed = body.trim().removePrefix("\uFEFF").trim()
-        if (trimmed.startsWith("#") || trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("{") || trimmed.startsWith("[") ||
-            Regex("(?m)^proxies:").containsMatchIn(trimmed)) return trimmed
-        // Plain link lists announce themselves; base64 bodies don't.
-        if (trimmed.contains("://")) return trimmed
-        val decoded = LinkUtils.decode(trimmed).trim().removePrefix("\uFEFF").trim()
-        return if (decoded.isNotBlank()) decoded else trimmed
+        // A panel can put plain-text metadata before a wrapped Base64 payload.
+        val payload = if (trimmed.startsWith('#')) {
+            trimmed.lineSequence().dropWhile { it.isBlank() || it.trimStart().startsWith('#') }
+                .joinToString("\n").trim()
+        } else trimmed
+        if (payload.isBlank() || payload.startsWith("//") || payload.startsWith("/*") ||
+            payload.startsWith("{") || payload.startsWith("[") || payload.contains("://") ||
+            payload.contains(':')) return trimmed
+        val decoded = LinkUtils.decode(payload).trim().removePrefix("\uFEFF").trim()
+        if (decoded.isBlank() || '\uFFFD' in decoded) return trimmed
+        if (payload == trimmed) return decoded
+        val headers = trimmed.lineSequence().takeWhile { it.isBlank() || it.trimStart().startsWith('#') }
+            .filter { SubscriptionHeaders.bodyParameter(it) != null }.joinToString("\n")
+        return if (headers.isEmpty()) decoded else "$headers\n$decoded"
     }
 }
