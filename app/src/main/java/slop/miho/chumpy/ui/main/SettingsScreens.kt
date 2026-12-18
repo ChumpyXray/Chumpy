@@ -933,6 +933,12 @@ fun ConnectionScreen(
         )
         SettingsGroup(
             {
+                ToggleRow(title = stringResource(R.string.settings_auto_ping),
+                    supporting = stringResource(R.string.settings_auto_ping_hint),
+                    icon = R.drawable.ic_speed_normal, checked = connection.autoPing,
+                    onChange = { enabled -> onChangeConnection { it.copy(autoPing = enabled) } })
+            },
+            {
                 TestUrlRow(
                     value = connection.delayTestUrl,
                     onChange = { url -> onChangeConnection { it.copy(delayTestUrl = url) } },

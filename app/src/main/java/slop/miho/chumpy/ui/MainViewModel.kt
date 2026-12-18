@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -450,6 +451,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val before = connection.value
         ConnectionStore.update(app, transform)
         val after = connection.value
+        if (before.autoPing && !after.autoPing && automaticSweep) cancelServerSweep()
+        if (!before.autoPing && after.autoPing) automaticallyCheckedProfiles.clear()
         // A routing change rewrites the running config; the tunnel reloads in place.
         if (before.routingMode != after.routingMode &&
             tunnelStatus.value.state in setOf(TunnelState.UP, TunnelState.CONNECTING)) {
@@ -469,6 +472,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val connectGeneration = java.util.concurrent.atomic.AtomicInteger()
     private val configurationMutex = Mutex()
     private var sweepJob: Job? = null
+    private var automaticSweep = false
     private var sweepGeneration = 0L
     private val automaticallyCheckedProfiles = mutableSetOf<String>()
 
@@ -628,11 +632,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         .flowOn(Dispatchers.Default)
                 }
                 .combine(
-                    connection.map { Triple(it.selectedSubscriptionId, it.selectedProfileId, it.serversSort) }
-                        .distinctUntilChanged()
+                    connection.distinctUntilChangedBy {
+                        listOf(it.selectedSubscriptionId, it.selectedProfileId, it.serversSort, it.autoPing)
+                    }
                 ) { (id, rows), selection -> Triple(id, rows, selection) }
                 .collect { (id, rows, selection) ->
-                    val (requested, selectedProfileId, sortMode) = selection
+                    val requested = selection.selectedSubscriptionId
+                    val selectedProfileId = selection.selectedProfileId
+                    val sortMode = selection.serversSort
                     if (requested != null && requested != id &&
                         (requested == STANDALONE_SUBSCRIPTION_ID || subscriptions.value.any { it.id == requested })) {
                         return@collect
@@ -657,7 +664,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             selectedProfileId = visible.firstOrNull { it.id == connection.value.selectedProfileId }?.id
                                 ?: visible.firstOrNull()?.id)
                     }
-                    if (visible.any { it.needsAutomaticPing() }) {
+                    if (selection.autoPing && visible.any { it.needsAutomaticPing() }) {
                         startServerSweep(true)
                     }
                 }
@@ -1114,7 +1121,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pingNetworkLost = network == null
                 cancelServerSweep()
                 individualPings.values.toList().forEach { it.cancel() }
-                if (!pingNetworkLost) startServerSweep(automatic = false)
+                if (!pingNetworkLost && connection.value.autoPing) startServerSweep(automatic = false, automaticRequest = true)
             }
         }
     }
@@ -1145,8 +1152,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun ProfileEntity.needsAutomaticPing(): Boolean =
         id !in automaticallyCheckedProfiles && (lastTestAt == null || (testDelayMillis ?: -1L) < 0L)
 
-    private fun startServerSweep(automatic: Boolean, targetProfileId: String? = null) {
-        if (pingNetworkLost || (automatic && sweepJob?.isActive == true)) return
+    private fun startServerSweep(automatic: Boolean, targetProfileId: String? = null, automaticRequest: Boolean = automatic) {
+        if (automaticRequest && !connection.value.autoPing) return
+        if (pingNetworkLost || (automatic && (!connection.value.autoPing || sweepJob?.isActive == true))) return
         val targets = _servers.value.profiles.filter {
             (targetProfileId == null || it.id == targetProfileId) && (!automatic || it.needsAutomaticPing())
         }
@@ -1154,6 +1162,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Reserve this session's automatic attempt before asynchronous work can fail or emit.
         automaticallyCheckedProfiles.addAll(targets.map { it.id })
         val subscriptionId = selectedSubscriptionId.value?.takeUnless { it == STANDALONE_SUBSCRIPTION_ID }
+        automaticSweep = automaticRequest
         val generation = ++sweepGeneration
         sweepJob?.cancel()
         // A new sweep takes over whatever the old one was asking: the old target's
