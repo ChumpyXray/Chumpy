@@ -300,7 +300,7 @@ object XrayCore {
         try {
             awaitInit()
             initFailed?.let { return -1L }
-            return DelayProbe.measure(testUrl) { target -> Chumpycore.measureOutboundDelay(configJson, target) }
+            return DelayProbe.measure(testUrl, deferTimeout = true) { target -> Chumpycore.measureOutboundDelay(configJson, target) }
         } catch (e: Exception) {
             log(Log.WARN, "measureOutboundDelay failed", e)
             return -1L

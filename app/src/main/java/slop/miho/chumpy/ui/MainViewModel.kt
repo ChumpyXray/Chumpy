@@ -1206,6 +1206,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 Log.i("Chumpy/Ping", "Sweep $generation started: automatic=$automatic, targets=${targets.size}, probes=${profiles.size}, parallelism=$parallelism")
                 val largeList = parallelism > REGULAR_PING_CONCURRENCY
+                val retryTimeout = targetProfileId != null || profiles.size <= REGULAR_PING_CONCURRENCY
                 val queue = if (automatic) profiles else withContext(Dispatchers.Default) {
                     profiles.sortedBy { profile ->
                         when {
@@ -1251,9 +1252,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 while (currentCoroutineContext().isActive) {
                                     val profile = queue.getOrNull(next.getAndIncrement()) ?: break
                                     val measured = if (largeList) {
-                                        measureServerDelay(profile, testUrl)
+                                        measureServerDelay(profile, testUrl, retryTimeout)
                                     } else {
-                                        regularPingSemaphore.withPermit { measureServerDelay(profile, testUrl) }
+                                        regularPingSemaphore.withPermit { measureServerDelay(profile, testUrl, retryTimeout) }
                                     }
                                     results.send(profile.id to measured)
                                 }
@@ -1290,11 +1291,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sweepJob?.start()
     }
 
-    private suspend fun measureServerDelay(profile: ProfileEntity, testUrl: String): Long? =
+    private suspend fun measureServerDelay(profile: ProfileEntity, testUrl: String, retryTimeout: Boolean = true): Long? =
         pingSemaphore.withPermit {
             withContext(Dispatchers.IO) {
                 try {
-                    tunnelClient.measureDelay(XrayConfigBuilder.buildTest(profile), testUrl)
+                    tunnelClient.measureDelay(XrayConfigBuilder.buildTest(profile), testUrl, retryTimeout)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {

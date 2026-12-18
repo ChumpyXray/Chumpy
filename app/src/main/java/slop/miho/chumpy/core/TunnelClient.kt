@@ -9,6 +9,8 @@ import android.os.IBinder
 import android.os.RemoteException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -132,14 +134,21 @@ class TunnelClient(context: Context) {
      * A real delay measurement through [configJson], performed by a one-off core instance
      * in the ":probe" process. Null when unreachable.
      */
-    suspend fun measureDelay(configJson: String, testUrl: String): Long? {
+    suspend fun measureDelay(configJson: String, testUrl: String, retryTimeout: Boolean = true): Long? {
+        val first = probeOnce(configJson, testUrl)
+        if (first != DelayProbe.RETRY_TIMEOUT || !retryTimeout) return first?.takeIf { it >= 0 }
+        currentCoroutineContext().ensureActive()
+        return probeOnce(configJson, DelayProbe.BACKUP_URL)?.takeIf { it >= 0 }
+    }
+
+    private suspend fun probeOnce(configJson: String, testUrl: String): Long? {
         val remote = service ?: return null
         val binder = remote.asBinder()
         val result = CompletableDeferred<Long?>()
         val deathRecipient = IBinder.DeathRecipient { result.complete(null) }
         val callback = object : IDelayResult.Stub() {
             override fun onResult(delayMillis: Long) {
-                result.complete(delayMillis.takeIf { it >= 0 })
+                result.complete(delayMillis)
             }
         }
         return try {
