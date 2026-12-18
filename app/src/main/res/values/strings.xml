@@ -199,10 +199,6 @@
     <string name="custom_routing_target_blocked">Blocked</string>
     <string name="custom_routing_target_direct">Direct</string>
     <string name="custom_routing_target_proxy">Proxy</string>
-    <plurals name="custom_routing_count">
-        <item quantity="one">%1$d custom entry</item>
-        <item quantity="other">%1$d custom entries</item>
-    </plurals>
     <string name="per_app_only_empty">Pick at least one app to proxy</string>
     <string name="subscription_request_settings">Identity</string>
     <string name="region_ru">Russia</string>
@@ -237,10 +233,6 @@
     <string name="connection_bypass_lan_on">LAN traffic rides the physical network, as if the VPN were off</string>
     <string name="connection_bypass_lan_off">Everything goes through the tunnel, the LAN included</string>
     <string name="settings_background_refresh">Background refresh</string>
-    <plurals name="settings_background_refresh_count">
-        <item quantity="one">Auto-updates %d subscription</item>
-        <item quantity="other">Auto-updates %d subscriptions</item>
-    </plurals>
     <string name="settings_about_core">Core</string>
     <string name="settings_about_core_running">running</string>
     <string name="settings_about_core_not_running">stopped</string>
