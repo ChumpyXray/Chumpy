@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import slop.miho.chumpy.db.ProfileEntity
 import slop.miho.chumpy.db.ProfileType
+import slop.miho.chumpy.db.balancerMemberKeys
 import slop.miho.chumpy.db.computeLinkKey
 
 /**
@@ -107,13 +108,14 @@ object ConfigParser {
                     profiles.add(balancer.copy(routingRules = bundle.routingRules, geodataSources = bundle.geodataSources))
                 }
             }
-            val internal = balancers.isNotEmpty()
+            val memberKeys = balancers.flatMapTo(hashSetOf()) { it.balancerMemberKeys }
             // BetterExclave's naming: one proxy in the config takes the remarks alone —
             // six configs would otherwise show as six "proxy" rows — more ride the
             // remarks and the tag together.
             val singleProxy = bundle.entries.size == 1
             for ((tag, profile) in bundle.entries) {
                 val key = profile.computeLinkKey()
+                val internal = key in memberKeys
                 val index = emitted[key]
                 if (index == null) {
                     val name = when {
