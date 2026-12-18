@@ -71,6 +71,7 @@ import slop.miho.chumpy.data.comparator
 import slop.miho.chumpy.sub.UpdateCheck
 import slop.miho.chumpy.sub.UpdatePrefs
 import slop.miho.chumpy.sub.UpdateRelease
+import slop.miho.chumpy.db.computeLinkKey
 import slop.miho.chumpy.db.ProfileEntity
 import slop.miho.chumpy.db.ProfileType
 import slop.miho.chumpy.db.STANDALONE_SUBSCRIPTION_ID
@@ -633,7 +634,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 .combine(
                     connection.distinctUntilChangedBy {
-                        listOf(it.selectedSubscriptionId, it.selectedProfileId, it.serversSort, it.autoPing)
+                        listOf(it.selectedSubscriptionId, it.selectedProfileId, it.serversSort, it.autoPing, it.hideDuplicateProfiles)
                     }
                 ) { (id, rows), selection -> Triple(id, rows, selection) }
                 .collect { (id, rows, selection) ->
@@ -646,8 +647,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     val (visible, concealed, totalServers) = withContext(Dispatchers.Default) {
                         val sort = sortMode.comparator()
+                        val displayed = if (selection.hideDuplicateProfiles) {
+                            rows.filterNot { it.hidden || it.concealed }
+                                .sortedByDescending { it.id == selectedProfileId || it.pinned }
+                                .distinctBy { profile ->
+                                    if (profile.type == ProfileType.BALANCER) listOf(
+                                        profile.type.name, profile.balancerStrategy,
+                                        profile.balancerMemberKeys.distinct().sorted().joinToString("\n"),
+                                        profile.routingRules, profile.geodataSources)
+                                    else listOf(profile.computeLinkKey(), profile.routingRules, profile.geodataSources)
+                                }
+                        } else rows.filterNot { it.hidden || it.concealed }
                         Triple(
-                            rows.filterNot { it.hidden || it.concealed }.sortedWith(sort),
+                            displayed.sortedWith(sort),
                             rows.filter { it.concealed && !it.hidden }.sortedWith(sort),
                             rows.filter { it.type != ProfileType.BALANCER }.distinctBy { it.linkKey }.size,
                         )

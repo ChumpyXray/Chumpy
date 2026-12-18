@@ -66,6 +66,7 @@ data class ConnectionSettings(
     /** The URL real delay measurements fetch through the tested outbound. */
     val delayTestUrl: String = XrayConfigBuilder.DEFAULT_TEST_URL,
     val autoPing: Boolean = true,
+    val hideDuplicateProfiles: Boolean = false,
     /** Packages the tunnel leaves alone — the per-app bypass list, v2rayNG's arrangement. */
     val bypassedApps: Set<String> = emptySet(),
     /** The per-app proxy's own master switch: off, and the whole list stops applying. */
@@ -152,6 +153,7 @@ object ConnectionStore {
                 (0 until apps.length()).map { apps.getString(it) }.toSet()
             } ?: emptySet(),
             autoPing = json.optBoolean("auto_ping", true),
+            hideDuplicateProfiles = json.optBoolean("hide_duplicate_profiles", false),
             perAppEnabled = json.optBoolean(KEY_PER_APP, true),
             perAppOnly = json.optBoolean(KEY_PER_APP_ONLY, false),
             autoReconnect = json.optBoolean(KEY_AUTO_RECONNECT, false),
@@ -185,6 +187,7 @@ object ConnectionStore {
             .put(KEY_SERVERS_SORT, settings.serversSort.name)
             .put(KEY_TEST_URL, settings.delayTestUrl)
             .put("auto_ping", settings.autoPing)
+            .put("hide_duplicate_profiles", settings.hideDuplicateProfiles)
             .put(KEY_BYPASS_APPS, JSONArray(settings.bypassedApps.sorted()))
             .put(KEY_PER_APP, settings.perAppEnabled)
             .put(KEY_PER_APP_ONLY, settings.perAppOnly)
@@ -216,6 +219,7 @@ object ConnectionStore {
                 ?: XrayConfigBuilder.DEFAULT_TEST_URL,
             bypassedApps = prefs.getStringSet(KEY_BYPASS_APPS, null)?.toSet() ?: emptySet(),
             autoPing = prefs.getBoolean("auto_ping", true),
+            hideDuplicateProfiles = prefs.getBoolean("hide_duplicate_profiles", false),
             perAppEnabled = prefs.getBoolean(KEY_PER_APP, true),
             perAppOnly = prefs.getBoolean(KEY_PER_APP_ONLY, false),
             autoReconnect = prefs.getBoolean(KEY_AUTO_RECONNECT, false),
@@ -247,6 +251,7 @@ object ConnectionStore {
             .putString(KEY_SERVERS_SORT, settings.serversSort.name)
             .putString(KEY_TEST_URL, settings.delayTestUrl)
             .putBoolean("auto_ping", settings.autoPing)
+            .putBoolean("hide_duplicate_profiles", settings.hideDuplicateProfiles)
             .putBoolean(KEY_PER_APP, settings.perAppEnabled)
             .putBoolean(KEY_PER_APP_ONLY, settings.perAppOnly)
             .putBoolean(KEY_AUTO_RECONNECT, settings.autoReconnect)

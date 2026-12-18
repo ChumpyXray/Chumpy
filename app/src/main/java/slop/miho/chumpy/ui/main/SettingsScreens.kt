@@ -933,6 +933,12 @@ fun ConnectionScreen(
         )
         SettingsGroup(
             {
+                ToggleRow(title = stringResource(R.string.settings_hide_duplicate_profiles),
+                    supporting = stringResource(R.string.settings_hide_duplicate_profiles_hint),
+                    icon = R.drawable.ic_servers, checked = connection.hideDuplicateProfiles,
+                    onChange = { enabled -> onChangeConnection { it.copy(hideDuplicateProfiles = enabled) } })
+            },
+            {
                 ToggleRow(title = stringResource(R.string.settings_auto_ping),
                     supporting = stringResource(R.string.settings_auto_ping_hint),
                     icon = R.drawable.ic_speed_normal, checked = connection.autoPing,

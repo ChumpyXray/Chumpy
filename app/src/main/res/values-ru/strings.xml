@@ -433,4 +433,6 @@
     <string name="per_app_system_apps_hint">Службы Android и предустановленные приложения</string>
     <string name="settings_auto_ping">Автоматическая проверка серверов</string>
     <string name="settings_auto_ping_hint">Проверять пинг при запуске и смене сети</string>
+    <string name="settings_hide_duplicate_profiles">Скрывать одинаковые профили</string>
+    <string name="settings_hide_duplicate_profiles_hint">Объединять одинаковые подключения и группы автовыбора в списке</string>
 </resources>

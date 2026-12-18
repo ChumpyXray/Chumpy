@@ -430,4 +430,6 @@
     <string name="per_app_system_apps_hint">Include Android services and preinstalled apps</string>
     <string name="settings_auto_ping">Automatic server checks</string>
     <string name="settings_auto_ping_hint">Check servers on launch and when the network changes</string>
+    <string name="settings_hide_duplicate_profiles">Hide duplicate profiles</string>
+    <string name="settings_hide_duplicate_profiles_hint">Combine identical connections and auto-selection groups in the list</string>
 </resources>
