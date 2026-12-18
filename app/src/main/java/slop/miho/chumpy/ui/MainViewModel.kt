@@ -1189,7 +1189,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         sweepJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val started = android.os.SystemClock.elapsedRealtime()
             var completed = false
+            var received = 0
+            var reachable = 0
             try {
                 val testUrl = connection.value.delayTestUrl
                 val allRows = repository.profilesOf(subscriptionId).first()
@@ -1222,8 +1225,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         while (true) {
                             val first = results.receiveCatching().getOrNull() ?: break
                             val batch = mutableListOf(first)
-                            delay(150)
+                            delay(100)
                             while (true) batch.add(results.tryReceive().getOrNull() ?: break)
+                            received += batch.size
+                            reachable += batch.count { it.second != null }
                             batch.forEach { (id, delay) -> measuredMembers[id] = delay }
                             for ((balancer, members) in balancers) {
                                 if (balancer.id in publishedBalancers || members.any { it.id !in measuredMembers }) continue
@@ -1262,7 +1267,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 Log.e("Chumpy/Ping", "Sweep $generation failed", e)
                 if (generation == sweepGeneration) _servers.update { it.copy(error = e.message ?: app.getString(R.string.error_unknown)) }
             } finally {
-                Log.i("Chumpy/Ping", "Sweep $generation finished")
+                val elapsed = android.os.SystemClock.elapsedRealtime() - started
+                Log.i("Chumpy/Ping", "Sweep $generation finished: completed=$completed, results=$received, reachable=$reachable, elapsedMs=$elapsed")
                 if (generation == sweepGeneration) {
                     sweepTargetProfileId = null
                     _servers.update { s ->
