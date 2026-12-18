@@ -736,6 +736,8 @@ private fun RoutingActionRow(
     }
 }
 
+private val categorySeparator = Regex("[^\\p{L}\\p{N}]+")
+
 @Composable
 private fun EntryField(
     title: String,
@@ -757,11 +759,13 @@ private fun EntryField(
         "geoip:" -> geoipCategories
         else -> emptyList()
     }
-    val terms = categoryQuery.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter(String::isNotBlank)
-    val suggestions = if (prefix == null) emptyList() else candidates.filter { candidate ->
-        val normalized = candidate.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ")
-        terms.all { term -> normalized.contains(term) }
-    }.take(16)
+    val suggestions = remember(candidates, categoryQuery) {
+        val terms = categoryQuery.lowercase().split(categorySeparator).filter(String::isNotBlank)
+        candidates.asSequence().filter { candidate ->
+            val normalized = candidate.lowercase().replace(categorySeparator, " ")
+            terms.all { term -> normalized.contains(term) }
+        }.take(16).toList()
+    }
     fun update(next: String) {
         text = next
         onChange(next.lineSequence().map(String::trim).filter(String::isNotEmpty).distinct().toList())
