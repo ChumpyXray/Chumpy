@@ -15,6 +15,9 @@ internal object SingBoxOutbounds {
     private val tlsFields = setOf("enabled", "server_name", "insecure", "alpn", "utls", "reality", "certificate")
 
     private val endpointFields = setOf("type", "tag", "server", "server_port", "detour")
+    private val vmessFields = endpointFields + setOf(
+        "uuid", "security", "alter_id", "tls", "transport", "multiplex", "network", "packet_encoding",
+    )
     private val trojanFields = endpointFields + setOf("password", "tls", "transport", "multiplex", "network")
     private val shadowsocksFields = endpointFields + setOf(
         "method", "password", "plugin", "plugin_opts", "multiplex", "network", "udp_over_tcp",
@@ -31,6 +34,7 @@ internal object SingBoxOutbounds {
 
     private fun profile(outbound: JsonObject): ProfileEntity? {
         val type = when (outbound.string("type")) {
+            "vmess" -> ProfileType.VMESS
             "vless" -> ProfileType.VLESS
             "hysteria2" -> ProfileType.HYSTERIA2
             "trojan" -> ProfileType.TROJAN
@@ -45,7 +49,7 @@ internal object SingBoxOutbounds {
             ?.takeIf { it in 1..65535 } ?: return null
         val password = if (type == ProfileType.SOCKS || type == ProfileType.HTTP) {
             outbound.string("password").orEmpty()
-        } else if (type == ProfileType.VLESS) {
+        } else if (type == ProfileType.VLESS || type == ProfileType.VMESS) {
             val uuid = outbound.string("uuid") ?: return null
             val normalized = runCatching { UUID.fromString(uuid).toString() }.getOrNull() ?: return null
             if (!normalized.equals(uuid, ignoreCase = true)) return null
@@ -64,6 +68,14 @@ internal object SingBoxOutbounds {
         )
         val secure = applyTls(base, outbound["tls"]) ?: return null
         return when (type) {
+            ProfileType.VMESS -> {
+                if (!supportsOptions(outbound, vmessFields) || secure.allowInsecure) return null
+                if ("alter_id" in outbound && (outbound["alter_id"] as? JsonPrimitive)?.intOrNull != 0) return null
+                if (!outbound.isEmptyString("packet_encoding")) return null
+                val security = outbound.string("security").orEmpty().ifEmpty { "auto" }
+                if (security !in setOf("auto", "none", "zero", "aes-128-gcm", "chacha20-poly1305")) return null
+                applyTransport(secure.copy(method = security), outbound["transport"])
+            }
             ProfileType.VLESS -> {
                 val flow = outbound.string("flow").orEmpty()
                 if (flow !in setOf("", "xtls-rprx-vision")) return null
