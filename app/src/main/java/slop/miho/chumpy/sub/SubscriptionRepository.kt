@@ -396,6 +396,9 @@ class SubscriptionRepository(
         val second = fetcher.fetch(nested, requestSettings)
         // The nested response is the real one: its sources override the outer's per key.
         return second.body to second.metadata.copy(
+            title = second.metadata.title ?: first.metadata.title,
+            logoUrl = second.metadata.logoUrl ?: first.metadata.logoUrl,
+            updateIntervalHours = second.metadata.updateIntervalHours ?: first.metadata.updateIntervalHours,
             geodataSources = GeodataSources.merge(first.metadata.geodataSources, second.metadata.geodataSources),
             supportUrl = second.metadata.supportUrl ?: first.metadata.supportUrl,
             webPageUrl = second.metadata.webPageUrl ?: first.metadata.webPageUrl,
