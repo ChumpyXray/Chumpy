@@ -60,6 +60,13 @@ class OrbWidget : AppWidgetProvider() {
     companion object {
         private val repaintLock = Mutex()
 
+        private val connectionLock = Mutex()
+        private const val ACTION_CONNECT = "slop.miho.chumpy.widget.CONNECT"
+
+        fun requestConnect(context: Context) {
+            context.sendBroadcast(Intent(context, OrbWidget::class.java).setAction(ACTION_CONNECT))
+        }
+
         private const val ACTION_TOGGLE = "slop.miho.chumpy.widget.TOGGLE"
         private const val ACTION_PICK = "slop.miho.chumpy.widget.PICK"
         private const val EXTRA_PROFILE_ID = "profile_id"
@@ -122,7 +129,14 @@ class OrbWidget : AppWidgetProvider() {
             ACTION_REPAINT -> goAsyncUpdate(context, allIds(context))
 
             ACTION_TOGGLE -> goAsyncAction(context) {
-                toggle(context)
+                connectionLock.withLock { toggle(context) }
+                repaint(context)
+            }
+
+            ACTION_CONNECT -> goAsyncAction(context) {
+                connectionLock.withLock {
+                    if (currentState(context) == TunnelState.DOWN) connectSelected(context)
+                }
                 repaint(context)
             }
 
@@ -328,20 +342,24 @@ class OrbWidget : AppWidgetProvider() {
         when (currentState(context)) {
             TunnelState.UP, TunnelState.CONNECTING -> ChumpyVpnService.startDisconnect(context)
             TunnelState.DISCONNECTING -> Unit
-            TunnelState.DOWN ->
+            TunnelState.DOWN -> connectSelected(context)
+        }
+    }
+
+    private suspend fun connectSelected(context: Context) {
                 if (CoreConfigFile.has(context) && VpnService.prepare(context) == null) {
                     // The app's own connect falls back to the first profile when
                     // nothing stands selected; the widget answers the same way.
                     val connection = ConnectionStore.current(context)
-                    val rows = Graph.subscriptions.profilesOf(connection.selectedSubscriptionId).first()
+                    val subscriptionId = connection.selectedSubscriptionId
+                        ?.takeUnless { it == slop.miho.chumpy.db.STANDALONE_SUBSCRIPTION_ID }
+                    val rows = Graph.subscriptions.profilesOf(subscriptionId).first()
                     val profile = rows.firstOrNull { it.id == connection.selectedProfileId }
                         ?: rows.firstOrNull { !it.hidden && !it.concealed }
-                    if (profile != null && !profile.hidden && !profile.concealed) {
-                        handOffConfig(context, profile)
-                    }
+                    if (profile == null || profile.hidden || profile.concealed) return
+                    handOffConfig(context, profile)
                     ChumpyVpnService.startConnect(context)
                 }
-        }
     }
 
     /**
@@ -390,7 +408,7 @@ class OrbWidget : AppWidgetProvider() {
                 connection.delayTestUrl,
                 connection.customRouting,
             ),
-            connection.routingMode == RoutingMode.GLOBAL && profile.routingRules.isNotBlank(),
+            !connection.customRouting.enabled && connection.routingMode == RoutingMode.GLOBAL && profile.routingRules.isNotBlank(),
             connection.customRouting.geodataOverrides,
             connection.customRouting.geodataSources,
         )

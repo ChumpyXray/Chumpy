@@ -96,7 +96,7 @@ class QuickTileService : TileService() {
                         }
                     }
                 } else {
-                    ChumpyVpnService.startConnect(this)
+                    slop.miho.chumpy.widget.OrbWidget.requestConnect(this)
                 }
             }
         }
