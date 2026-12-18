@@ -459,6 +459,7 @@ fun ServersScreen(
                                     )
                                 },
                                 announcement = selectedSubscription?.announcement,
+                                calloutsEnabled = !dropdownOpen && menuHost == null,
                                 alpha = headerAlpha,
                                 sortMenuOpen = menuHost == SORT_MENU_HOST,
                                 onSortMenuOpenChange = { openMenu(if (it) SORT_MENU_HOST else null) },
@@ -583,6 +584,7 @@ private fun ServersHeader(
     links: List<SubscriptionLink>,
     /** The panel's own word, when it has one — the row's icon that says it on a tap. */
     announcement: String?,
+    calloutsEnabled: Boolean,
     /**
      * The half-light the fold and the menus lay over the header — laid per chip here,
      * not over the whole row: the chip whose own menu stands keeps its full paint, the
@@ -614,7 +616,7 @@ private fun ServersHeader(
         // The panel's own word follows them, said on a tap.
         announcement?.let { text ->
             Box(Modifier.graphicsLayer { this.alpha = alpha }) {
-                SubscriptionAnnouncementChip(text)
+                SubscriptionAnnouncementChip(text, calloutsEnabled)
             }
         }
         if (state.profiles.isNotEmpty()) {
@@ -715,9 +717,9 @@ private val LocalSubscriptionUpdateFocus = androidx.compose.runtime.staticCompos
  * and the next tap folds it back. No timer here: a paragraph is read at its own pace.
  */
 @Composable
-private fun SubscriptionAnnouncementChip(text: String) {
+private fun SubscriptionAnnouncementChip(text: String, enabled: Boolean) {
     val poke = rememberHapticPoke()
-    var shown by remember { mutableStateOf(false) }
+    var shown by remember(text, enabled) { mutableStateOf(false) }
     Box {
         InfoChip(
             value = "",
@@ -725,10 +727,10 @@ private fun SubscriptionAnnouncementChip(text: String) {
             description = stringResource(R.string.subscription_announcement),
             onClick = {
                 poke()
-                shown = !shown
+                if (enabled) shown = !shown
             },
         )
-        CardCallout(expanded = shown) {
+        CardCallout(expanded = shown && enabled) {
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodyMedium,
