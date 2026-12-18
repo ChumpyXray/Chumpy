@@ -19,6 +19,7 @@ internal object SingBoxOutbounds {
     private val shadowsocksFields = endpointFields + setOf(
         "method", "password", "plugin", "plugin_opts", "multiplex", "network", "udp_over_tcp",
     )
+    private val httpFields = endpointFields + setOf("username", "password", "tls", "headers", "path")
     private val socksFields = endpointFields + setOf("version", "username", "password", "network", "udp_over_tcp")
     private val shadowsocksMethods = setOf(
         "aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305",
@@ -34,6 +35,7 @@ internal object SingBoxOutbounds {
             "hysteria2" -> ProfileType.HYSTERIA2
             "trojan" -> ProfileType.TROJAN
             "shadowsocks" -> ProfileType.SHADOWSOCKS
+            "http" -> ProfileType.HTTP
             "socks" -> ProfileType.SOCKS
             else -> return null
         }
@@ -41,7 +43,7 @@ internal object SingBoxOutbounds {
         val server = outbound.string("server")?.takeIf { it.isNotBlank() } ?: return null
         val port = (outbound["server_port"] as? JsonPrimitive)?.intOrNull
             ?.takeIf { it in 1..65535 } ?: return null
-        val password = if (type == ProfileType.SOCKS) {
+        val password = if (type == ProfileType.SOCKS || type == ProfileType.HTTP) {
             outbound.string("password").orEmpty()
         } else if (type == ProfileType.VLESS) {
             val uuid = outbound.string("uuid") ?: return null
@@ -85,9 +87,15 @@ internal object SingBoxOutbounds {
                 val method = outbound.string("method")?.takeIf { it in shadowsocksMethods } ?: return null
                 secure.copy(method = method)
             }
-            ProfileType.SOCKS -> {
-                if (!supportsOptions(outbound, socksFields)) return null
-                if (outbound["version"] != null && outbound.string("version") !in setOf("", "5")) return null
+            ProfileType.SOCKS, ProfileType.HTTP -> {
+                if (type == ProfileType.HTTP) {
+                    if (!supportsOptions(outbound, httpFields) || !outbound.isEmptyString("path")) return null
+                    if ("headers" in outbound && outbound.obj("headers")?.isEmpty() != true) return null
+                    if (secure.allowInsecure) return null
+                } else {
+                    if (!supportsOptions(outbound, socksFields)) return null
+                    if (outbound["version"] != null && outbound.string("version") !in setOf("", "5")) return null
+                }
                 val username = outbound.string("username").orEmpty()
                 if (outbound["username"] != null && outbound.string("username") == null) return null
                 if (outbound["password"] != null && outbound.string("password") == null) return null
