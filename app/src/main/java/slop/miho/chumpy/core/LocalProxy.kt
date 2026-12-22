@@ -42,9 +42,8 @@ internal object LocalProxy {
             null
         }
         val port = when {
+            !settings.randomLocalPort -> settings.localProxyPort
             existing != null && isPortFree(existing) -> existing
-            settings.randomLocalPort -> randomPort()
-            isPortFree(settings.localProxyPort) -> settings.localProxyPort
             else -> randomPort()
         }
         val json = JSONObject(config)
