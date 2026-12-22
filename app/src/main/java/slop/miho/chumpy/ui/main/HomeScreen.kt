@@ -1,5 +1,6 @@
 package slop.miho.chumpy.ui.main
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -71,6 +72,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
@@ -98,9 +102,14 @@ import slop.miho.chumpy.ui.components.rememberHapticPokes
 import slop.miho.chumpy.data.UiSettings
 import slop.miho.chumpy.data.Accent
 import slop.miho.chumpy.data.FlagStyle
+import slop.miho.chumpy.data.TrafficFormat
 import slop.miho.chumpy.ui.theme.ChumpyTheme
 import slop.miho.chumpy.ui.theme.LocalUiSettings
 import slop.miho.chumpy.ui.theme.backdropScheme
+import slop.miho.chumpy.ui.wallpapers.HomeGlassBackdrop
+import slop.miho.chumpy.ui.wallpapers.LocalHasWallpaper
+import slop.miho.chumpy.ui.wallpapers.LocalSurfaceOpacity
+import slop.miho.chumpy.ui.wallpapers.LocalWallpaperLayer
 import slop.miho.chumpy.ui.wallpapers.ReportBarCoverage
 import slop.miho.chumpy.ui.wallpapers.wallpaperBareTextDark
 import slop.miho.chumpy.ui.wallpapers.withSurfaceOpacity
@@ -372,6 +381,16 @@ private fun InfoChips(
                     onRefreshPing()
                 },
             )
+            // Compact live download / upload speed chip; updates only while the screen is
+            // on and the app is visible. A tap opens the full traffic graph on Stats.
+            InfoChip(
+                value = TrafficFormat.formatDualRate(home.downBps, home.upBps),
+                animateValue = false,
+                onClick = {
+                    poke()
+                    onOpenStats()
+                },
+            )
             // Only present while the recent loss is over the warning threshold: healthy
             // traffic keeps the row quiet. A tap goes to the stats screen, where the graphs
             // behind the warning live.
@@ -480,28 +499,61 @@ private fun ServerCard(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val uiSettings = LocalUiSettings.current
     // The flag follows the picked flag style: Twemoji, the system emoji, or the globe.
-    val flagStyle = LocalUiSettings.current.flagStyle
+    val flagStyle = uiSettings.flagStyle
+    val glassActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        LocalHasWallpaper.current &&
+        uiSettings.glassSurfaces &&
+        LocalWallpaperLayer.current != null
+    var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var cardOffset by remember { mutableStateOf(Offset.Zero) }
+    val cardShape = MaterialTheme.shapes.extraLarge
+    val plainAlpha = LocalSurfaceOpacity.current
+    val glassTintAlpha = (uiSettings.surfaceOpacity * 0.62f).coerceIn(0.32f, 0.72f)
     Surface(
         // Rounder than the rows it mirrors: a lone full-width card can afford the soft
         // extra-large corners, while its icon tile stays squarer (the servers' 12dp).
-        shape = MaterialTheme.shapes.extraLarge,
-        color = colors.surfaceContainer.withSurfaceOpacity(),
+        shape = cardShape,
+        color = if (glassActive) Color.Transparent else colors.surfaceContainer.withSurfaceOpacity(),
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (glassActive) {
+                    Modifier.onGloballyPositioned { coords ->
+                        cardCoords = coords
+                        cardOffset = coords.positionInRoot()
+                    }
+                } else {
+                    Modifier
+                },
+            )
             // The controller's pick of the card is the whole card: the ring runs its
             // full outline, as the connect button's does — a mark on the chevron alone
             // read as something else to press first.
             .focusRing(cornerRadius = 28.dp),
     ) {
-        Row(
-            // The same inset all around the icon tile, so the tile sits centered in its
-            // corner-to-text run instead of hugging one side.
-            modifier = Modifier.padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Box {
+            if (glassActive) {
+                HomeGlassBackdrop(
+                    cardOffset = {
+                        val tracked = cardOffset
+                        cardCoords?.takeIf { it.isAttached }?.positionInRoot() ?: tracked
+                    },
+                    baseColor = colors.surfaceContainer,
+                    plainAlpha = plainAlpha,
+                    glassTintAlpha = glassTintAlpha,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+            Row(
+                // The same inset all around the icon tile, so the tile sits centered in its
+                // corner-to-text run instead of hugging one side.
+                modifier = Modifier.padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
             // The tile stands in an unclipped box of its own: the name's leading emoji
             // ride its corners as stickers, over the tile's edge, and the tile's own
             // rounding must not cut them off at the edge they hang past.
@@ -572,6 +624,7 @@ private fun ServerCard(
                 modifier = Modifier.size(20.dp),
                 tint = colors.onSurfaceVariant,
             )
+            }
         }
     }
 }

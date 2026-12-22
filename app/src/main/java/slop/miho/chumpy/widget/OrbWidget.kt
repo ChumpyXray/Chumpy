@@ -1,5 +1,8 @@
 package slop.miho.chumpy.widget
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -58,7 +61,10 @@ import slop.miho.chumpy.xray.XrayConfigBuilder
 class OrbWidget : AppWidgetProvider() {
 
     companion object {
+        private val widgetScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         private val repaintLock = Mutex()
+        private const val ALERT_CHANNEL_ID = "chumpy-alerts"
+        private const val ALERT_NOTIFICATION_ID = 2
 
         private val connectionLock = Mutex()
         private const val ACTION_CONNECT = "slop.miho.chumpy.widget.CONNECT"
@@ -80,9 +86,8 @@ class OrbWidget : AppWidgetProvider() {
 
         /** Broadcasts [ACTION_REPAINT] — the stores' and the core's one-line telling. */
         fun tell(context: Context) {
-            context.applicationContext.sendBroadcast(
-                Intent(context, OrbWidget::class.java).setAction(ACTION_REPAINT),
-            )
+            val app = context.applicationContext
+            app.sendBroadcast(Intent(app, OrbWidget::class.java).setAction(ACTION_REPAINT))
         }
 
         /** How long a freshly born process waits for the binder's first status push. */
@@ -126,7 +131,10 @@ class OrbWidget : AppWidgetProvider() {
                 if (id != AppWidgetManager.INVALID_APPWIDGET_ID) goAsyncUpdate(context, intArrayOf(id))
             }
 
-            ACTION_REPAINT -> goAsyncUpdate(context, allIds(context))
+            ACTION_REPAINT -> {
+                val ids = allIds(context)
+                if (ids.isNotEmpty()) goAsyncUpdate(context, ids)
+            }
 
             ACTION_TOGGLE -> goAsyncAction(context) {
                 connectionLock.withLock { toggle(context) }
@@ -151,8 +159,9 @@ class OrbWidget : AppWidgetProvider() {
     }
 
     private fun goAsyncUpdate(context: Context, ids: IntArray) {
+        if (ids.isEmpty()) return
         val pending = goAsync()
-        CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+        widgetScope.launch {
             try {
                 repaint(context, ids)
             } finally {
@@ -163,16 +172,52 @@ class OrbWidget : AppWidgetProvider() {
 
     private fun goAsyncAction(context: Context, action: suspend () -> Unit) {
         val pending = goAsync()
-        CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+        widgetScope.launch {
             try {
-                kotlinx.coroutines.withTimeout(8_000L) { action() }
+                kotlinx.coroutines.withTimeout(9_000L) { action() }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
                 android.util.Log.e("Chumpy/Widget", "Widget action failed", e)
+                val message = if (e is kotlinx.coroutines.TimeoutCancellationException) {
+                    context.getString(R.string.error_unknown)
+                } else {
+                    e.message ?: context.getString(R.string.error_unknown)
+                }
+                notifyActionError(context, message)
             } finally {
                 pending.finish()
             }
         }
+    }
+
+    private fun notifyActionError(context: Context, reason: String) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.createNotificationChannel(
+            NotificationChannel(
+                ALERT_CHANNEL_ID,
+                context.getString(R.string.notif_channel_alerts),
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                setShowBadge(false)
+                description = context.getString(R.string.notif_channel_alerts_desc)
+            },
+        )
+        val open = PendingIntent.getActivity(
+            context,
+            REQUEST_OPEN,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        manager.notify(
+            ALERT_NOTIFICATION_ID,
+            Notification.Builder(context, ALERT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification_vpn)
+                .setContentTitle(context.getString(R.string.notif_reconnect_failed_title))
+                .setContentText(reason)
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build(),
+        )
     }
 
     // ------------------------------------------------------------- painting
@@ -404,6 +449,8 @@ class OrbWidget : AppWidgetProvider() {
      * model keeps its own writes.
      */
     private suspend fun handOffConfig(context: Context, profile: slop.miho.chumpy.db.ProfileEntity) {
+        require(profile.type != ProfileType.NAIVE) { context.getString(R.string.error_naive_original_core) }
+        require(profile.network.lowercase() !in setOf("http", "h2")) { context.getString(R.string.error_h2_transport_removed) }
         val repository = Graph.subscriptions
         val connection = ConnectionStore.current(context)
         val mask = SettingsStore.settings(context).value.maskAddresses

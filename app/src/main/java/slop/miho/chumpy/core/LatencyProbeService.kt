@@ -15,7 +15,7 @@ internal class LatencyProbeService : Service() {
         TunnelClient.MAX_PARALLEL_DELAY_TESTS,
         20L,
         TimeUnit.SECONDS,
-        LinkedBlockingQueue(TunnelClient.MAX_PARALLEL_DELAY_TESTS),
+        LinkedBlockingQueue(),
     ) { Thread(it, "latency-probe") }.apply { allowCoreThreadTimeOut(true) }
 
     private val binder = object : ILatencyProbe.Stub() {
@@ -23,6 +23,7 @@ internal class LatencyProbeService : Service() {
             if (result == null) return
             try {
                 worker.execute {
+                    if (!result.asBinder().isBinderAlive) return@execute
                     report(result, XrayCore.measureOutboundDelay(configJson.orEmpty(), testUrl.orEmpty()))
                 }
             } catch (_: RejectedExecutionException) {

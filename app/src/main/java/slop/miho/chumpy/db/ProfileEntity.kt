@@ -237,6 +237,7 @@ internal fun ProfileEntity.resolveBalancerMembers(rows: List<ProfileEntity>): Li
     val keys = balancerMemberKeys.toSet()
     return rows.filter {
         it.subscriptionId == subscriptionId && it.type != ProfileType.BALANCER &&
-            it.type != ProfileType.NAIVE && (keys.isEmpty() || it.linkKey in keys)
+            it.type != ProfileType.NAIVE && it.network.lowercase() !in setOf("http", "h2") &&
+            (keys.isEmpty() || it.linkKey in keys)
     }
 }

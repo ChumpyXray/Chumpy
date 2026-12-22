@@ -1,5 +1,6 @@
 package slop.miho.chumpy.ui.main
 
+import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
@@ -97,7 +98,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import slop.miho.chumpy.R
@@ -264,8 +264,10 @@ fun FloatingBottomBar(
                                 focusRequester = categoryFocusRequester,
                             )
                         } else {
-                            // On Home itself every icon recolors along with the bare text.
-                            val colors = if (LocalBarCanFade.current) {
+                            // On Home itself every icon recolors along with the bare text
+                            // unless frosted glass sits behind the bar.
+                            val frostActive = barFrostActive(backdrop)
+                            val colors = if (LocalBarCanFade.current && !frostActive) {
                                 homeBarItemColors()
                             } else {
                                 NavigationBarItemDefaults.colors()
@@ -426,7 +428,8 @@ fun <T : PillDestination> SubScreenBottomBar(
     // Home-like page its icons recolor with the bare text, as on Home; [bare] items go
     // without the indicator and the label, as Home's item does.
     if (classicNavigationBar()) {
-        val colors = if (LocalBarCanFade.current) homeBarItemColors() else NavigationBarItemDefaults.colors()
+        val frostActive = barFrostActive(backdrop)
+        val colors = if (LocalBarCanFade.current && !frostActive) homeBarItemColors() else NavigationBarItemDefaults.colors()
         ClassicBar(backdrop = backdrop, modifier = modifier) {
             ClassicBarRow {
                 ClassicBarButton(R.drawable.ic_arrow_back, R.string.nav_back, colors, onClick = onBack)
@@ -641,6 +644,18 @@ private fun AnimatedContentTransitionScope<Boolean>.morph(motion: MotionScheme):
         .togetherWith(fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.6f))
         .using(SizeTransform(clip = true) { _, _ -> motion.defaultSpatialSpec() })
 
+@Composable
+private fun barFrostActive(backdrop: GraphicsLayer?): Boolean {
+    if (backdrop == null) return false
+    val settings = LocalUiSettings.current
+    val hasWallpaper = LocalHasWallpaper.current
+    val glassOverWallpaper = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        hasWallpaper &&
+        settings.glassSurfaces
+    return (settings.navigationBarBlur || glassOverWallpaper) &&
+        (!LocalBarCanFade.current || hasWallpaper)
+}
+
 /**
  * The bar's paint, shared by both bar styles: a [floating] pill with its soft shadow, or
  * the classic bar's flat edge-to-edge rectangle.
@@ -659,10 +674,10 @@ private fun BarSurface(
     // The composition's host: its size is the window's, edge to edge — the measure the
     // gradient's stretch past the bar needs.
     val view = LocalView.current
-    // Home is the one place the bar follows the surface-opacity setting (turning opaque
-    // over scrolling rows, like it always has). Everywhere else it owns its own look
-    // instead, whatever the setting says: plain and opaque with the frost off, frosted
-    // glass with it on.
+    // Home is the one place the bar follows the surface-opacity setting when frost is off
+    // (turning opaque over scrolling rows). Over a wallpaper with frost or glass surfaces
+    // enabled, the bar stays frosted glass on Home too so swiping between tabs never drops
+    // to a solid slab.
     val home = LocalBarCanFade.current
     val covered = LocalBarCoverage.current.value
     // The plain container, a tone up while content really reaches in under the bar (see
@@ -689,11 +704,12 @@ private fun BarSurface(
         animationSpec = motion.defaultEffectsSpec(),
         label = "bar surface opacity",
     )
-    // On Home (and the wallpaper preview, its stand-in) the classic bar lets go of its slab:
-    // the paint thins out upward into a gradient, so the bar sits on the picture like the
-    // screen's own bottom fade. 0 is the full slab, 1 the gradient.
+    val frostActive = barFrostActive(backdrop)
+    // On Home (and the wallpaper preview, its stand-in) the unfrosted classic bar lets go
+    // of its slab: the paint thins out upward into a gradient, so the bar sits on the
+    // picture like the screen's own bottom fade. 0 is the full slab, 1 the gradient.
     val gradient = animateFloatAsState(
-        targetValue = if (home && !floating) 1f else 0f,
+        targetValue = if (home && !floating && !frostActive) 1f else 0f,
         animationSpec = motion.defaultEffectsSpec(),
         label = "bar gradient",
     )
@@ -701,26 +717,24 @@ private fun BarSurface(
     // deepening toward the bottom edge rather than as a panel of another color; without
     // one, the plain container.
     val gradientColor = if (LocalHasWallpaper.current) scrimColor(settings.wallpaperDimTone) else null
-    // The frost: away from Home, with a picture behind and the setting on, the pill becomes
-    // glass — the picture re-drawn inside it, blurred, under a see-through tint. Reaching
-    // Home dissolves it: the blur eases to nothing while the glass fades out and the plain
-    // rule takes over.
-    val frostOn = settings.navigationBarBlur && backdrop != null
+    // The frost: with a recorded backdrop and blur/glass enabled, the bar re-draws the
+    // slice behind itself blurred under a translucent tint — staying frosted on Home over
+    // a wallpaper as well as across the other tabs.
     val intensity = settings.navigationBarBlurIntensity
     val frostAlpha = animateFloatAsState(
-        targetValue = if (home || !frostOn) 0f else 1f,
+        targetValue = if (frostActive) 1f else 0f,
         animationSpec = motion.defaultEffectsSpec(),
         label = "bar frost",
     )
     val frostBlur = animateDpAsState(
-        targetValue = if (home || !frostOn) 0.dp else NavFrostBlur * intensity,
+        targetValue = if (frostActive) NavFrostBlur * intensity else 0.dp,
         animationSpec = motion.defaultSpatialSpec(),
         label = "bar frost blur",
     )
     // The pill's window in the root — where the recorded content lives — tracked so the
     // frost can draw the very slice of it that sits behind the pill. Only the frost's draw
     // reads it, so a move costs that redraw and nothing more.
-    var window by remember { mutableStateOf(IntOffset.Zero) }
+    var windowOffset by remember { mutableStateOf(Offset.Zero) }
     // The gradient's reach past the bar's own bounds, in the root's terms: how far the
     // window stretches to the left and the right of the surface. The classic bar's paint
     // reads these alone — see the overreach below.
@@ -747,7 +761,7 @@ private fun BarSurface(
         modifier = modifier
             .onGloballyPositioned { coordinates ->
                 val position = coordinates.positionInRoot()
-                window = IntOffset(position.x.roundToInt(), position.y.roundToInt())
+                windowOffset = position
                 // The gradient's reach: from the surface's own edges to the window's —
                 // the hosting view fills the window edge to edge, cutout included, so a
                 // bar inset from the camera still gets paint behind it.
@@ -807,7 +821,8 @@ private fun BarSurface(
             // since the content behind also fades into the bottom gradient. It fades with
             // the surface's opacity too: a see-through bar has nothing solid left to cast one.
             .graphicsLayer {
-                val surface = opacity.value
+                val plain = opacity.value
+                val surface = plain + (intensity - plain) * frostAlpha.value
                 shadowElevation = if (floating) 3.dp.toPx() else 0f
                 shape = barShape
                 clip = true
@@ -816,22 +831,24 @@ private fun BarSurface(
             }
             // The plain container, a tone up while content really reaches in under the bar
             // (see rememberContentUnderBar): the pill then reads apart from the rows it floats
-            // over instead of melting into the same surface.
+            // over instead of melting into the same surface. Fades out cleanly as frostAlpha
+            // takes over so no solid slab sits behind the frosted glass.
             .drawBehind {
+                val plainAlpha = opacity.value * (1f - frostAlpha.value)
+                if (plainAlpha <= 0.001f) return@drawBehind
                 val container = lerp(containerLow, containerHigh, lift.value)
-                val bottom = opacity.value
                 val fade = gradient.value
                 if (fade > 0f) {
                     // The slab's tone slides into the scrim's as it thins out.
                     val tone = gradientColor?.let { lerp(container, it, fade) } ?: container
                     drawRect(
                         Brush.verticalGradient(
-                            0f to tone.copy(alpha = bottom * (1f - fade)),
-                            1f to tone.copy(alpha = bottom),
+                            0f to tone.copy(alpha = plainAlpha * (1f - fade)),
+                            1f to tone.copy(alpha = plainAlpha),
                         ),
                     )
                 } else {
-                    drawRect(container.copy(alpha = bottom))
+                    drawRect(container.copy(alpha = plainAlpha))
                 }
             },
     ) {
@@ -858,7 +875,7 @@ private fun BarSurface(
                                 // the cards — re-drawn translated into the pill's own
                                 // coordinates: the slice behind the pill lands in it, the
                                 // shape shaping the glass.
-                                translate(-window.x.toFloat(), -window.y.toFloat()) {
+                                translate(-windowOffset.x, -windowOffset.y) {
                                     drawLayer(backdrop)
                                 }
                             },

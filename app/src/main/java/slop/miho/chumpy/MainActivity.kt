@@ -99,7 +99,7 @@ class MainActivity : ControllerActivity() {
             }
             ChumpyTheme(settings = settings) {
                 pendingSubscription?.let { url ->
-                    AlertDialog(
+                    slop.miho.chumpy.ui.wallpapers.WallpaperAlertDialog(
                         onDismissRequest = { if (!importingSubscription) pendingSubscription = null },
                         title = { Text(stringResource(R.string.subscription_link_title)) },
                         text = {

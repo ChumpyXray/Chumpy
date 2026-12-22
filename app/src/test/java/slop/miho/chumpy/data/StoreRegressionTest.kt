@@ -86,4 +86,34 @@ class StoreRegressionTest {
         assertEquals(300L, days.single { it.epochDay == today }.rx)
     }
 
+    @Test
+    fun `autoPing defaults to false and survives snapshot roundtrip`() {
+        val context = RuntimeEnvironment.getApplication()
+        AtomicSnapshot.write(
+            context.getFileStreamPath("connection-settings.json"),
+            JSONObject().put("routing_mode", "GLOBAL").toString(),
+        )
+        assertFalse(ConnectionStore.current(context).autoPing)
+        ConnectionStore.update(context) { it.copy(autoPing = true) }
+        assertTrue(ConnectionStore.current(context).autoPing)
+        ConnectionStore.update(context) { it.copy(autoPing = false) }
+        assertFalse(ConnectionStore.current(context).autoPing)
+    }
+
+    @Test
+    fun `notificationSpeed defaults to false and survives snapshot roundtrip`() {
+        val context = RuntimeEnvironment.getApplication()
+        AtomicSnapshot.write(
+            context.getFileStreamPath("connection-settings.json"),
+            JSONObject().put("routing_mode", "GLOBAL").toString(),
+        )
+        assertFalse(ConnectionStore.current(context).notificationSpeed)
+        ConnectionStore.update(context) { it.copy(notificationSpeed = true) }
+        assertTrue(ConnectionStore.current(context).notificationSpeed)
+        ConnectionStore.update(context) { it.copy(notificationSpeed = false) }
+        assertFalse(ConnectionStore.current(context).notificationSpeed)
+        assertTrue(TrafficFormat.formatDualRate(1_500_000L, 512L).contains("↓"))
+        assertTrue(TrafficFormat.formatDualRate(1_500_000L, 512L).contains("↑"))
+    }
+
 }

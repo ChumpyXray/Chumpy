@@ -141,7 +141,7 @@ private fun PhoneImportDialog(onDismiss: () -> Unit, wallpaper: Boolean, onImpor
         }
     }
     val wide = with(density) { windowSize.width.toDp() } >= 700.dp
-    AlertDialog(
+    slop.miho.chumpy.ui.wallpapers.WallpaperAlertDialog(
         modifier = Modifier.then(if (wide) Modifier.width(760.dp) else Modifier)
             .controllerWindowInput { if (!importing) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = !wide),

@@ -66,6 +66,19 @@ object XrayCore {
 
     @Volatile private var terminating = false
 
+    fun isTerminating(): Boolean = terminating
+
+    fun recycleProcessSoon(delayMillis: Long = 150L) {
+        terminating = true
+        Thread {
+            try {
+                Thread.sleep(delayMillis)
+            } catch (_: InterruptedException) {
+            }
+            System.exit(0)
+        }.start()
+    }
+
     /** Whether the core loop is running (i.e. a config was started and not stopped). */
     @Volatile
     var isRunning: Boolean = false
@@ -121,9 +134,14 @@ object XrayCore {
 
     private var pendingUiRx = 0L
     private var pendingUiTx = 0L
+    private var pendingNotifRx = 0L
+    private var pendingNotifTx = 0L
+    private var sessionRx = 0L
+    private var sessionTx = 0L
     private val pendingDaily = linkedMapOf<Long, LongArray>()
     private var lastDailyFlush = 0L
     private var lastUiTrafficAt = 0L
+    private var lastNotifTrafficAt = 0L
 
     private val coreCallback = object : CoreCallbackHandler {
         override fun startup(): Long {
@@ -209,18 +227,28 @@ object XrayCore {
      * Runs the core with [configJson] on the TUN descriptor [fd]. Blocks until the core is
      * up; returns null on success or the failure to show. Must run on the worker.
      */
-    fun startLoop(configJson: String, fd: Int): Exception? {
+    fun startLoop(configJson: String, fd: Int, preservePort: Boolean = false): Exception? {
         if (terminating) return IllegalStateException("Core shutdown is still pending")
         tunFd = fd
         try {
             awaitInit()
             initFailed?.let { return IllegalStateException(it) }
             val core = controller ?: Chumpycore.newCoreController(coreCallback).also { controller = it }
-            val (sessionConfig, localPort) = LocalProxy.prepare(configJson)
+            val (sessionConfig, localPort) = LocalProxy.prepare(configJson, preserveCurrentPort = preservePort)
             core.startLoop(sessionConfig, fd)
             LocalProxy.publish(localPort)
             synchronized(this) {
-                if (lastUiTrafficAt == 0L) lastUiTrafficAt = SystemClock.elapsedRealtime()
+                if (!preservePort) {
+                    sessionRx = 0L
+                    sessionTx = 0L
+                    pendingUiRx = 0L
+                    pendingUiTx = 0L
+                }
+                pendingNotifRx = 0L
+                pendingNotifTx = 0L
+                val now = SystemClock.elapsedRealtime()
+                lastUiTrafficAt = now
+                lastNotifTrafficAt = now
             }
             isRunning = true
             return null
@@ -240,14 +268,19 @@ object XrayCore {
      * once the caller has finished its own unwinding (stopSelf, TUN close, the DOWN
      * broadcast), which it always does within a second or two.
      */
-    fun stopLoop() {
+    fun stopLoop(forRestart: Boolean = false): Boolean {
         val core = synchronized(this) {
-            if (!isRunning) return
+            if (!isRunning) return !terminating
             sampleTraffic()
             flushDailyTraffic()
+            if (!forRestart) {
+                pendingUiRx = 0L
+                pendingUiTx = 0L
+                lastUiTrafficAt = 0L
+            }
             isRunning = false
             controller
-        } ?: return
+        } ?: return !terminating
         val stopper = Thread {
             try {
                 core.stopLoop()
@@ -264,14 +297,12 @@ object XrayCore {
             terminating = true
             log(Log.ERROR, "Core stopLoop wedged; abandoning the controller and exiting")
             controller = null
-            Thread {
-                try {
-                    Thread.sleep(3_000)
-                } catch (_: InterruptedException) {
-                }
-                System.exit(0)
-            }.start()
+            if (!forRestart) {
+                recycleProcessSoon(3_000L)
+            }
+            return false
         }
+        return true
     }
 
     /** The fd of the live TUN interface, for reloads after a config swap. */
@@ -334,7 +365,14 @@ object XrayCore {
     fun trafficBytes(): LongArray {
         sampleTraffic()
         val now = SystemClock.elapsedRealtime()
-        return longArrayOf(pendingUiRx, pendingUiTx, (now - lastUiTrafficAt).coerceAtLeast(1L)).also {
+        val base = if (lastUiTrafficAt > 0L) lastUiTrafficAt else now
+        return longArrayOf(
+            pendingUiRx,
+            pendingUiTx,
+            (now - base).coerceAtLeast(1L),
+            sessionRx,
+            sessionTx,
+        ).also {
             pendingUiRx = 0L
             pendingUiTx = 0L
             lastUiTrafficAt = now
@@ -342,10 +380,35 @@ object XrayCore {
     }
 
     @Synchronized
+    fun resetNotificationTrafficBaseline() {
+        sampleTraffic()
+        pendingNotifRx = 0L
+        pendingNotifTx = 0L
+        lastNotifTrafficAt = SystemClock.elapsedRealtime()
+    }
+
+    @Synchronized
+    fun sampleNotificationSpeed(): LongArray {
+        sampleTraffic()
+        val now = SystemClock.elapsedRealtime()
+        val elapsed = (if (lastNotifTrafficAt > 0L) now - lastNotifTrafficAt else 1_000L).coerceAtLeast(1L)
+        val downBps = pendingNotifRx * 1_000L / elapsed
+        val upBps = pendingNotifTx * 1_000L / elapsed
+        pendingNotifRx = 0L
+        pendingNotifTx = 0L
+        lastNotifTrafficAt = now
+        return longArrayOf(downBps, upBps)
+    }
+
+    @Synchronized
     fun sampleTraffic() {
         val delta = queryTrafficBytes()
         pendingUiRx += delta[0]
         pendingUiTx += delta[1]
+        pendingNotifRx += delta[0]
+        pendingNotifTx += delta[1]
+        sessionRx += delta[0]
+        sessionTx += delta[1]
         if (delta[0] != 0L || delta[1] != 0L) {
             val day = java.time.LocalDate.now().toEpochDay()
             val bucket = pendingDaily.getOrPut(day) { longArrayOf(0, 0) }

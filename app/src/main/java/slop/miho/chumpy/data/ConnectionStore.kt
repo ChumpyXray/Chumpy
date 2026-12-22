@@ -65,7 +65,7 @@ data class ConnectionSettings(
     val serversSort: ServersSort = ServersSort.DEFAULT,
     /** The URL real delay measurements fetch through the tested outbound. */
     val delayTestUrl: String = XrayConfigBuilder.DEFAULT_TEST_URL,
-    val autoPing: Boolean = true,
+    val autoPing: Boolean = false,
     val hideDuplicateProfiles: Boolean = false,
     /** Packages the tunnel leaves alone — the per-app bypass list, v2rayNG's arrangement. */
     val bypassedApps: Set<String> = emptySet(),
@@ -89,6 +89,8 @@ data class ConnectionSettings(
     val bypassLan: Boolean = true,
     val randomLocalPort: Boolean = true,
     val localProxyPort: Int = XrayConfigBuilder.LOCAL_SOCKS_PORT,
+    /** Live download/upload speed in the persistent VPN notification while the screen is on. */
+    val notificationSpeed: Boolean = false,
     /** The user's own routing lists and databases; off, the mode above decides alone. */
     val customRouting: CustomRouting = CustomRouting(),
 ) {
@@ -152,7 +154,7 @@ object ConnectionStore {
             bypassedApps = json.optJSONArray(KEY_BYPASS_APPS)?.let { apps ->
                 (0 until apps.length()).map { apps.getString(it) }.toSet()
             } ?: emptySet(),
-            autoPing = json.optBoolean("auto_ping", true),
+            autoPing = json.optBoolean("auto_ping", false),
             hideDuplicateProfiles = json.optBoolean("hide_duplicate_profiles", false),
             perAppEnabled = json.optBoolean(KEY_PER_APP, true),
             perAppOnly = json.optBoolean(KEY_PER_APP_ONLY, false),
@@ -163,6 +165,7 @@ object ConnectionStore {
             randomLocalPort = json.optBoolean("random_local_port", true),
             localProxyPort = json.optInt("local_proxy_port", XrayConfigBuilder.LOCAL_SOCKS_PORT)
                 .takeIf { it in 1024..65535 } ?: XrayConfigBuilder.LOCAL_SOCKS_PORT,
+            notificationSpeed = json.optBoolean("notification_speed", false),
         )
     }.getOrElse { read(context) }
 
@@ -196,6 +199,7 @@ object ConnectionStore {
             .put(KEY_CUSTOM_ROUTING, customRoutingToJson(settings.customRouting))
             .put("random_local_port", settings.randomLocalPort)
             .put("local_proxy_port", settings.localProxyPort)
+            .put("notification_speed", settings.notificationSpeed)
         AtomicSnapshot.write(snapshot(context), json.toString())
     }
 
@@ -218,7 +222,7 @@ object ConnectionStore {
             delayTestUrl = prefs.getString(KEY_TEST_URL, null)?.takeIf { it.isNotBlank() }
                 ?: XrayConfigBuilder.DEFAULT_TEST_URL,
             bypassedApps = prefs.getStringSet(KEY_BYPASS_APPS, null)?.toSet() ?: emptySet(),
-            autoPing = prefs.getBoolean("auto_ping", true),
+            autoPing = prefs.getBoolean("auto_ping", false),
             hideDuplicateProfiles = prefs.getBoolean("hide_duplicate_profiles", false),
             perAppEnabled = prefs.getBoolean(KEY_PER_APP, true),
             perAppOnly = prefs.getBoolean(KEY_PER_APP_ONLY, false),
@@ -230,6 +234,7 @@ object ConnectionStore {
             randomLocalPort = prefs.getBoolean("random_local_port", true),
             localProxyPort = prefs.getInt("local_proxy_port", XrayConfigBuilder.LOCAL_SOCKS_PORT)
                 .takeIf { it in 1024..65535 } ?: XrayConfigBuilder.LOCAL_SOCKS_PORT,
+            notificationSpeed = prefs.getBoolean("notification_speed", false),
         )
     }
 
@@ -259,6 +264,7 @@ object ConnectionStore {
             .putString(KEY_CUSTOM_ROUTING, customRoutingToJson(settings.customRouting).toString())
             .putBoolean("random_local_port", settings.randomLocalPort)
             .putInt("local_proxy_port", settings.localProxyPort)
+            .putBoolean("notification_speed", settings.notificationSpeed)
             .apply()
     }
 

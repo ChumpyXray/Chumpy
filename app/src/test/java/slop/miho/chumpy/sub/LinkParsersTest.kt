@@ -3,6 +3,7 @@ package slop.miho.chumpy.sub
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import slop.miho.chumpy.db.ProfileType
 import slop.miho.chumpy.db.computeLinkKey
@@ -166,5 +167,38 @@ class LinkParsersTest {
         val a = LinkParsers.parse("socks://user:pass@1.2.3.4:1080#A")!!
         val b = LinkParsers.parse("socks://user:pass@1.2.3.4:1080#B")!!
         assertEquals(a.computeLinkKey(), b.computeLinkKey())
+    }
+
+    @Test
+    fun `boolean allowInsecure and insecure query values parse across URI and JSON links`() {
+        val vless = LinkParsers.parse(
+            "vless://b831381d-6324-4d53-ad4f-8cda48b30811@1.2.3.4:443?security=tls&allowInsecure=true#Vless",
+        )!!
+        assertTrue(vless.allowInsecure)
+
+        val trojan = LinkParsers.parse(
+            "trojan://secret@1.2.3.4:443?security=tls&insecure=TRUE#Trojan",
+        )!!
+        assertTrue(trojan.allowInsecure)
+
+        val hy2 = LinkParsers.parse(
+            "hy2://letmein@1.2.3.4:443?allow_insecure=true#Hy2",
+        )!!
+        assertTrue(hy2.allowInsecure)
+
+        val vmessJson = """{"v":"2","ps":"JsonInsecure","add":"1.2.3.4","port":"443","id":"b831381d-6324-4d53-ad4f-8cda48b30811","net":"ws","host":"cdn.example.com","tls":"tls","allowInsecure":"true"}"""
+        val vmess = LinkParsers.parse(
+            "vmess://" + java.util.Base64.getEncoder().encodeToString(vmessJson.toByteArray()),
+        )!!
+        assertTrue(vmess.allowInsecure)
+        assertEquals("cdn.example.com", vmess.sni)
+    }
+
+    @Test
+    fun `tls profiles without explicit sni fall back to host header`() {
+        val vlessWs = LinkParsers.parse(
+            "vless://b831381d-6324-4d53-ad4f-8cda48b30811@1.2.3.4:443?type=ws&security=tls&host=edge.example.com&path=%2Fws#Edge",
+        )!!
+        assertEquals("edge.example.com", vlessWs.sni)
     }
 }

@@ -155,6 +155,7 @@ import slop.miho.chumpy.ui.wallpapers.LocalBackdropDark
 import slop.miho.chumpy.ui.wallpapers.LocalHasWallpaper
 import slop.miho.chumpy.ui.wallpapers.ReportBarCoverage
 import slop.miho.chumpy.ui.wallpapers.WallpaperActivity
+import slop.miho.chumpy.ui.wallpapers.WallpaperAlertDialog
 import slop.miho.chumpy.ui.wallpapers.withSurfaceOpacity
 
 /**
@@ -298,6 +299,17 @@ fun InterfaceScreen(
                         },
                     )
                 },
+                {
+                    ToggleRow(
+                        title = stringResource(R.string.servers_compact_mode),
+                        supporting = stringResource(R.string.servers_compact_mode_hint),
+                        icon = R.drawable.ic_cards_stack,
+                        checked = settings.compactServerList,
+                        onChange = { checked ->
+                            onChange { it.copy(compactServerList = checked) }
+                        },
+                    )
+                },
             )
             // The navigation bar's own block: which bar, and its frost.
             val classicBar = classicNavigationBar()
@@ -367,7 +379,35 @@ fun InterfaceScreen(
                         },
                     )
                 },
-                isVisible = { index -> index != 2 || settings.navigationBarBlur },
+                {
+                    ToggleRow(
+                        title = stringResource(R.string.settings_glass_surfaces),
+                        supporting = stringResource(R.string.settings_glass_surfaces_hint),
+                        icon = if (settings.glassSurfaces) R.drawable.ic_blur_on else R.drawable.ic_opacity,
+                        checked = settings.glassSurfaces,
+                        onChange = { checked ->
+                            onChange { it.copy(glassSurfaces = checked) }
+                        },
+                    )
+                },
+                {
+                    ToggleRow(
+                        title = stringResource(R.string.settings_wallpaper_parallax),
+                        supporting = stringResource(R.string.settings_wallpaper_parallax_hint),
+                        icon = R.drawable.ic_swap_horizontal,
+                        checked = settings.wallpaperParallax,
+                        onChange = { checked ->
+                            onChange { it.copy(wallpaperParallax = checked) }
+                        },
+                    )
+                },
+                isVisible = { index ->
+                    when (index) {
+                        2 -> settings.navigationBarBlur
+                        3 -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        else -> true
+                    }
+                },
             )
             SettingsGroup(
                 {
@@ -776,6 +816,23 @@ fun ConnectionScreen(
                     checked = connection.autoReconnect,
                     onChange = { enabled ->
                         onChangeConnection { it.copy(autoReconnect = enabled) }
+                    },
+                )
+            },
+            {
+                ToggleRow(
+                    title = stringResource(R.string.connection_notification_speed),
+                    supporting = stringResource(
+                        if (connection.notificationSpeed) {
+                            R.string.connection_notification_speed_on
+                        } else {
+                            R.string.connection_notification_speed_off
+                        },
+                    ),
+                    icon = R.drawable.ic_speed_normal,
+                    checked = connection.notificationSpeed,
+                    onChange = { enabled ->
+                        onChangeConnection { it.copy(notificationSpeed = enabled) }
                     },
                 )
             },
@@ -1317,7 +1374,7 @@ private fun HappRegenerateDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    AlertDialog(
+    WallpaperAlertDialog(
         modifier = Modifier.controllerWindowInput(onDismiss),
         onDismissRequest = onDismiss,
         icon = {

@@ -106,6 +106,9 @@ data class HomeUiState(
      *  means the tunnel is healthy (or nothing has been measured yet), and the chip stays
      *  hidden. */
     val recentLossPercent: Float? = null,
+    /** Live download/upload byte rates, sampled only while connected and app is on screen. */
+    val downBps: Long = 0L,
+    val upBps: Long = 0L,
 )
 
 /**
@@ -431,7 +434,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun installUpdate() {
         val tag = UpdatePrefs.downloadedTag(app) ?: return
         val file = UpdatePrefs.apkFile(app, tag).takeIf { it.isFile } ?: return
-        val uri = FileProvider.getUriForFile(app, "slop.miho.chumpy.fileprovider", file)
+        val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
         val install = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -483,32 +486,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var pingNetworkLost = false
     private val pingSemaphore = Semaphore(TunnelClient.MAX_PARALLEL_DELAY_TESTS)
     private val regularPingSemaphore = Semaphore(REGULAR_PING_CONCURRENCY)
-
-
-    init {
-        // The app filter lives outside the config — it rides the TUN interface itself —
-        // so a change to it asks for a full restart rather than a reload. The store
-        // itself is watched, so changes made outside updateConnection (the per-app
-        // screen writes its own) ride the same path.
-        var previous = connection.value
-        viewModelScope.launch {
-            connection.drop(1).collect { current ->
-                val bypassChanged = previous.bypassedApps != current.bypassedApps ||
-                    previous.perAppEnabled != current.perAppEnabled ||
-                    previous.perAppOnly != current.perAppOnly ||
-                    previous.bypassLan != current.bypassLan
-                // The custom lists are part of the config itself — a write from their own
-                // screen reloads the running tunnel in place, like the mode's tile does.
-                val customChanged = previous.customRouting != current.customRouting &&
-                    (previous.customRouting.enabled || current.customRouting.enabled)
-                if ((bypassChanged || customChanged) &&
-                    tunnelStatus.value.state in setOf(TunnelState.UP, TunnelState.CONNECTING)) {
-                    applyConfigAndConnect()
-                }
-                previous = current
-            }
-        }
-    }
 
     /** The Xray core version string, for the about screen. */
     private val _coreVersion = MutableStateFlow<String?>(null)
@@ -607,6 +584,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var trafficJob: Job? = null
     private var sessionStartMillis = 0L
     private var lastFlushAtMillis = 0L
+    private val individualPings = mutableMapOf<String, Job>()
+
+    /**
+     * Whether the app's UI is on screen, told by the activity's start/stop. Declared before
+     * [init] because collectors launched on [viewModelScope] (`Dispatchers.Main.immediate`)
+     * subscribe synchronously inside `<init>`.
+     */
+    private val foregroundFlow = MutableStateFlow(true)
 
     private val _stats = MutableStateFlow(StatsUiState(week = DailyTrafficStore.readWeek(app)))
     val stats: StateFlow<StatsUiState> = _stats.asStateFlow()
@@ -690,6 +675,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        // The app filter lives outside the config — it rides the TUN interface itself —
+        // so a change to it asks for a full restart rather than a reload. The store
+        // itself is watched, so changes made outside updateConnection (the per-app
+        // screen writes its own) ride the same path.
+        var previous = connection.value
+        viewModelScope.launch {
+            connection.drop(1).collect { current ->
+                val bypassChanged = previous.bypassedApps != current.bypassedApps ||
+                    previous.perAppEnabled != current.perAppEnabled ||
+                    previous.perAppOnly != current.perAppOnly ||
+                    previous.bypassLan != current.bypassLan
+                // The custom lists are part of the config itself — a write from their own
+                // screen reloads the running tunnel in place, like the mode's tile does.
+                val customChanged = previous.customRouting != current.customRouting &&
+                    (previous.customRouting.enabled || current.customRouting.enabled)
+                if ((bypassChanged || customChanged) &&
+                    tunnelStatus.value.state in setOf(TunnelState.UP, TunnelState.CONNECTING)) {
+                    applyConfigAndConnect()
+                }
+                previous = current
+            }
+        }
         observeProfiles()
         observePingNetwork()
         observeTunnelForHome()
@@ -755,6 +762,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Home's server card follows the selection and the selected subscription. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun observeIdentityChips() {
         viewModelScope.launch {
             val liveIdentity = combine(activeIdentity, subscriptions) { active, current ->
@@ -762,12 +770,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     current.firstOrNull { it.id == saved.id } ?: saved
                 })
             }
-            val clock = flow {
-                while (currentCoroutineContext().isActive) {
-                    val now = System.currentTimeMillis()
-                    emit(now)
-                    val expiry = (activeIdentity.value?.subscription ?: selectedSubscription.value)?.expireEpochSeconds ?: 0
-                    delay(if (expiry > now / 1000) ((expiry * 1000 - now) + 1).coerceIn(1, 60_000) else 60_000)
+            val clock = foregroundFlow.flatMapLatest { inForeground ->
+                if (!inForeground) {
+                    flow { emit(System.currentTimeMillis()) }
+                } else {
+                    flow {
+                        while (currentCoroutineContext().isActive) {
+                            val now = System.currentTimeMillis()
+                            emit(now)
+                            val expiry = (activeIdentity.value?.subscription ?: selectedSubscription.value)?.expireEpochSeconds ?: 0
+                            delay(if (expiry > now / 1000) ((expiry * 1000 - now) + 1).coerceIn(1, 60_000) else 60_000)
+                        }
+                    }
                 }
             }
             combine(selectedSubscription, selectedProfile, settings, liveIdentity, clock) { selectedSub, selected, ui, active, now ->
@@ -843,6 +857,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val resolvedProfile = repository.profileById(profile.id)
                         ?: throw IllegalStateException("Selected server no longer exists")
                     require(resolvedProfile.type != ProfileType.NAIVE) { app.getString(R.string.error_naive_original_core) }
+                    require(resolvedProfile.network.lowercase() !in setOf("http", "h2")) { app.getString(R.string.error_h2_transport_removed) }
                     require(!resolvedProfile.hidden && !resolvedProfile.concealed) { "Selected server is hidden" }
                     val members = if (resolvedProfile.type == ProfileType.BALANCER) {
                         resolvedProfile.resolveBalancerMembers(repository.profilesOf(resolvedProfile.subscriptionId).first())
@@ -1161,8 +1176,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         id !in automaticallyCheckedProfiles && (lastTestAt == null || (testDelayMillis ?: -1L) < 0L)
 
     private fun startServerSweep(automatic: Boolean, targetProfileId: String? = null, automaticRequest: Boolean = automatic) {
-        if (automaticRequest && !connection.value.autoPing) return
-        if (pingNetworkLost || (automatic && (!connection.value.autoPing || sweepJob?.isActive == true))) return
+        if (automaticRequest && (!connection.value.autoPing || pingNetworkLost)) return
+        if (automatic && (!connection.value.autoPing || pingNetworkLost || sweepJob?.isActive == true)) return
         val targets = _servers.value.profiles.filter {
             (targetProfileId == null || it.id == targetProfileId) && (!automatic || it.needsAutomaticPing())
         }
@@ -1203,7 +1218,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val profiles = (targets.filter { it.type != ProfileType.BALANCER } + balancers.values.flatten())
                     .distinctBy { it.id }
                 val parallelism = if (allRows.count { it.type != ProfileType.BALANCER } > LARGE_PING_LIST_THRESHOLD) {
-                    TunnelClient.MAX_PARALLEL_DELAY_TESTS
+                    BULK_PING_CONCURRENCY
                 } else {
                     REGULAR_PING_CONCURRENCY
                 }
@@ -1290,8 +1305,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sweepJob?.start()
     }
 
-    private suspend fun measureServerDelay(profile: ProfileEntity, testUrl: String, retryTimeout: Boolean = true): Long? =
-        pingSemaphore.withPermit {
+    private suspend fun measureServerDelay(profile: ProfileEntity, testUrl: String, retryTimeout: Boolean = true): Long? {
+        if (profile.type == ProfileType.NAIVE || profile.network.lowercase() in setOf("http", "h2")) return null
+        return pingSemaphore.withPermit {
             withContext(Dispatchers.IO) {
                 try {
                     tunnelClient.measureDelay(XrayConfigBuilder.buildTest(profile), testUrl, retryTimeout)
@@ -1302,12 +1318,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-
-    private val individualPings = mutableMapOf<String, Job>()
+    }
 
     fun pingServer(id: String) {
         val profile = _servers.value.profiles.firstOrNull { it.id == id } ?: return
-        if (pingNetworkLost) return
         if (profile.type == ProfileType.BALANCER) {
             startServerSweep(automatic = false, targetProfileId = id)
             return
@@ -1318,9 +1332,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _servers.update { it.copy(pingingIds = it.pingingIds + id) }
         individualPings[id] = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val delay = regularPingSemaphore.withPermit {
-                    measureServerDelay(profile, connection.value.delayTestUrl)
-                }
+                val delay = measureServerDelay(profile, connection.value.delayTestUrl)
                 automaticallyCheckedProfiles.add(id)
                 repository.setProfileDelay(id, delay, System.currentTimeMillis())
             } finally {
@@ -1347,16 +1359,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .collect { status ->
                     when (status.state) {
                         TunnelState.UP -> {
-                            val active = withContext(Dispatchers.IO) {
+                            val (active, connectedAt) = withContext(Dispatchers.IO) {
                                 val snapshot = CoreConfigFile.snapshot(app)
                                 val profile = snapshot?.profileId?.let { repository.profileById(it) }
                                     ?: selectedProfile.value
-                                profile?.let { ActiveIdentity(it, it.subscriptionId?.let { id -> repository.subscriptionById(id) }) }
+                                val identity = profile?.let {
+                                    ActiveIdentity(it, it.subscriptionId?.let { id -> repository.subscriptionById(id) })
+                                }
+                                val since = tunnelClient.connectedAtMillis() ?: System.currentTimeMillis()
+                                identity to since
                             }
                             if (tunnelStatus.value.state != TunnelState.UP) return@collect
                             activeIdentity.value = active
                             _home.update {
-                                it.copy(uptimeStartMillis = tunnelClient.connectedAtMillis() ?: System.currentTimeMillis())
+                                it.copy(uptimeStartMillis = connectedAt)
                             }
                             startPingLoop()
                         }
@@ -1365,7 +1381,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             if (status.state == TunnelState.DOWN) activeIdentity.value = null
                             pingJob?.cancel()
                             _home.update {
-                                it.copy(pingMillis = null, uptimeStartMillis = null, recentLossPercent = null)
+                                it.copy(
+                                    pingMillis = null,
+                                    uptimeStartMillis = null,
+                                    recentLossPercent = null,
+                                    downBps = 0L,
+                                    upBps = 0L,
+                                )
                             }
                         }
                     }
@@ -1382,14 +1404,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshPing(showPending: Boolean = false) {
         if (tunnelStatus.value.state != TunnelState.UP) return
         if (showPending) _home.update { it.copy(pingMillis = null) }
-        startPingLoop()
+        startPingLoop(immediate = true)
     }
 
-    private fun startPingLoop() {
+    private fun startPingLoop(immediate: Boolean = false) {
         pingJob?.cancel()
+        if (!foregroundFlow.value) return
         pingJob = viewModelScope.launch(Dispatchers.IO) {
-            kotlinx.coroutines.delay(STATS_START_DELAY_MILLIS)
-            while (isActive && tunnelStatus.value.state == TunnelState.UP) {
+            if (!immediate) kotlinx.coroutines.delay(STATS_START_DELAY_MILLIS)
+            while (isActive && foregroundFlow.value && tunnelStatus.value.state == TunnelState.UP) {
                 val now = System.currentTimeMillis()
                 val delay = tunnelClient.measureLiveDelay(connection.value.delayTestUrl)
                 currentCoroutineContext().ensureActive()
@@ -1397,31 +1420,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _home.update { it.copy(pingMillis = delay?.takeIf { value -> value >= 0 }) }
                     recordProbe(now, lost = delay == null || delay < 0)
                 }
-                pacedDelay(
-                    if (appInForeground) PING_INTERVAL_MILLIS else BACKGROUND_PROBE_MILLIS,
-                )
+                kotlinx.coroutines.delay(PING_INTERVAL_MILLIS)
             }
         }
     }
 
-    /**
-     * Whether the app's UI is on screen, told by the activity's start/stop. The stats loops
-     * sample once a second in the foreground and take a background stride (30 s) once the
-     * app leaves it — the history stays warm behind the scenes, so returning doesn't find
-     * a cold graph that has to re-fill from nothing.
-     */
-    @Volatile private var appInForeground = true
-
-    /** Set from MainActivity.onStart/onStop; see [appInForeground]. */
+    /** Set from MainActivity.onStart/onStop; see [foregroundFlow]. */
     fun setAppInForeground(value: Boolean) {
-        appInForeground = value
+        if (foregroundFlow.value == value) return
+        foregroundFlow.value = value
+        if (!value) {
+            pingJob?.cancel()
+            trafficJob?.cancel()
+        } else if (tunnelStatus.value.state == TunnelState.UP) {
+            startPingLoop(immediate = true)
+            startTrafficLoop(immediate = true)
+        }
     }
 
     /**
-     * The stats graphs' feeds run only while the tunnel is up: the traffic counters are
-     * sampled every second (a local binder call, no network) and the tunnel is probed
-     * every fifteen (the same live-delay measurement Home's chip uses). Both start with
-     * the tunnel, so the history has already filled by the time the screen is opened.
+     * The stats graphs' feeds run while the tunnel is up and the UI is visible: the traffic
+     * counters are sampled every second (a local binder call, no network) and the tunnel is
+     * probed every fifteen (the same live-delay measurement Home's chip uses).
      * Coming down does not clear anything: the graphs freeze where they stand, the
      * freeze's timestamp and the connection's length are recorded for the screen's chips,
      * and a new connection simply keeps appending — the trimming window sorts the old
@@ -1434,8 +1454,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .collect { status ->
                     when (status.state) {
                         TunnelState.UP -> {
-                            sessionStartMillis = tunnelClient.connectedAtMillis()
+                            val since = withContext(Dispatchers.IO) { tunnelClient.connectedAtMillis() }
                                 ?: System.currentTimeMillis()
+                            if (tunnelStatus.value.state != TunnelState.UP) return@collect
+                            sessionStartMillis = since
                             _stats.update { it.copy(frozenAtMillis = null, connectedMillis = null) }
                             startTrafficLoop()
                         }
@@ -1472,55 +1494,73 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * it settles. The day's bucket flushes at most once a minute; the exit flush in the
      * finally block catches the session's tail — cancellation runs it too.
      */
-    private fun startTrafficLoop() {
+    private fun startTrafficLoop(immediate: Boolean = false) {
         trafficJob?.cancel()
+        if (!foregroundFlow.value) return
         trafficJob = viewModelScope.launch(Dispatchers.IO) {
             var lastAtMillis = System.currentTimeMillis()
-            var sessionRx = 0L
-            var sessionTx = 0L
+            var sessionRx = _stats.value.rxTotal
+            var sessionTx = _stats.value.txTotal
             var bucketStart = 0L
             var bucketMillis = 0L
             var bucketDownBytes = 0L
             var bucketUpBytes = 0L
             try {
-                kotlinx.coroutines.delay(STATS_START_DELAY_MILLIS)
-                while (isActive && tunnelStatus.value.state == TunnelState.UP) {
+                if (!immediate) kotlinx.coroutines.delay(STATS_START_DELAY_MILLIS)
+                refreshDailyTraffic()
+                while (isActive && foregroundFlow.value && tunnelStatus.value.state == TunnelState.UP) {
                     val traffic = tunnelClient.trafficBytes()
                     val now = System.currentTimeMillis()
                     if (traffic != null) {
                         val down = traffic[0]
                         val up = traffic[1]
                         val elapsed = (traffic.getOrNull(2) ?: (now - lastAtMillis)).coerceAtLeast(1L)
-                        sessionRx += down
-                        sessionTx += up
-                        val currentBucket = (now / TRAFFIC_BUCKET_MILLIS) * TRAFFIC_BUCKET_MILLIS
-                        if (currentBucket != bucketStart) {
-                            bucketStart = currentBucket
-                            bucketMillis = 0L
-                            bucketDownBytes = 0L
-                            bucketUpBytes = 0L
-                        }
-                        bucketMillis += elapsed
-                        bucketDownBytes += down
-                        bucketUpBytes += up
-                        val bucketDown = bucketDownBytes * 1_000 / bucketMillis
-                        val bucketUp = bucketUpBytes * 1_000 / bucketMillis
-                        _stats.update { state ->
-                            val samples = state.samples.toMutableList()
-                            val index = samples.indexOfLast { it.atMillis == bucketStart }
-                            val point = TrafficSample(
-                                atMillis = bucketStart,
-                                rxTotal = sessionRx,
-                                txTotal = sessionTx,
-                                downBps = bucketDown,
-                                upBps = bucketUp,
-                            )
-                            if (index >= 0) samples[index] = point else samples.add(point)
-                            state.copy(
-                                samples = trimWindow(samples),
-                                rxTotal = sessionRx,
-                                txTotal = sessionTx,
-                            )
+                        sessionRx = traffic.getOrNull(3) ?: (sessionRx + down)
+                        sessionTx = traffic.getOrNull(4) ?: (sessionTx + up)
+                        if (elapsed > TRAFFIC_BUCKET_MILLIS) {
+                            // First sample after a background pause: update session totals
+                            // without distorting a 15-second rate bucket with long background time.
+                            _stats.update { state ->
+                                state.copy(rxTotal = sessionRx, txTotal = sessionTx)
+                            }
+                            _home.update { state ->
+                                state.copy(downBps = 0L, upBps = 0L)
+                            }
+                        } else {
+                            val liveDown = down * 1_000L / elapsed
+                            val liveUp = up * 1_000L / elapsed
+                            _home.update { state ->
+                                state.copy(downBps = liveDown, upBps = liveUp)
+                            }
+                            val currentBucket = (now / TRAFFIC_BUCKET_MILLIS) * TRAFFIC_BUCKET_MILLIS
+                            if (currentBucket != bucketStart) {
+                                bucketStart = currentBucket
+                                bucketMillis = 0L
+                                bucketDownBytes = 0L
+                                bucketUpBytes = 0L
+                            }
+                            bucketMillis += elapsed
+                            bucketDownBytes += down
+                            bucketUpBytes += up
+                            val bucketDown = bucketDownBytes * 1_000 / bucketMillis
+                            val bucketUp = bucketUpBytes * 1_000 / bucketMillis
+                            _stats.update { state ->
+                                val samples = state.samples.toMutableList()
+                                val index = samples.indexOfLast { it.atMillis == bucketStart }
+                                val point = TrafficSample(
+                                    atMillis = bucketStart,
+                                    rxTotal = sessionRx,
+                                    txTotal = sessionTx,
+                                    downBps = bucketDown,
+                                    upBps = bucketUp,
+                                )
+                                if (index >= 0) samples[index] = point else samples.add(point)
+                                state.copy(
+                                    samples = trimWindow(samples),
+                                    rxTotal = sessionRx,
+                                    txTotal = sessionTx,
+                                )
+                            }
                         }
                         if (now - lastFlushAtMillis >= DAILY_FLUSH_MILLIS) {
                             refreshDailyTraffic()
@@ -1528,9 +1568,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     if (traffic != null) lastAtMillis = now
-                    pacedDelay(
-                        if (appInForeground) TRAFFIC_SAMPLE_MILLIS else BACKGROUND_SAMPLE_MILLIS,
-                    )
+                    kotlinx.coroutines.delay(TRAFFIC_SAMPLE_MILLIS)
                 }
             } finally {
                 refreshDailyTraffic()
@@ -1573,27 +1611,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Sleeps [totalMillis] in one-second slices instead of one unbroken delay: a return to
-     * the foreground cuts the remaining wait down to a second, so the graphs pick their
-     * live pace back up almost immediately instead of finishing a whole background stride.
-     */
-    private suspend fun pacedDelay(totalMillis: Long) {
-        var remaining = totalMillis
-        val startedInForeground = appInForeground
-        while (remaining > 0 && currentCoroutineContext().isActive) {
-            kotlinx.coroutines.delay(minOf(1_000L, remaining))
-            remaining -= 1_000L
-            if (!startedInForeground && appInForeground) return
-        }
-    }
-
-    /**
      * The stats screen's live history, kept in memory only. The week is seeded from disk;
      * the graphs themselves start empty.
      */
 
     private companion object {
         const val REGULAR_PING_CONCURRENCY = 10
+        const val BULK_PING_CONCURRENCY = 20
         const val LARGE_PING_LIST_THRESHOLD = 45
 
         /** The graph window: history older than this falls off the left edge. */

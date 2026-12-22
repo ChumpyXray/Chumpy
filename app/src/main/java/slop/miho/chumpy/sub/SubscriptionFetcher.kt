@@ -150,7 +150,9 @@ class SubscriptionFetcher(
             return@suspendCancellableCoroutine
         }
         val base = if (tunnelUp()) tunnelClient() else directClient
-        val client = base.newBuilder().followSslRedirects(false).callTimeout(45, java.util.concurrent.TimeUnit.SECONDS).build()
+        // Streaming large geodata databases uses connectTimeout + readTimeout per chunk
+        // without a fixed wall-clock callTimeout that would abort active downloads on slow links.
+        val client = base.newBuilder().followSslRedirects(false).callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS).build()
         val call = client.newCall(Request.Builder().url(parsed).header("User-Agent", USER_AGENT).header("Accept-Encoding", "identity").build())
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {

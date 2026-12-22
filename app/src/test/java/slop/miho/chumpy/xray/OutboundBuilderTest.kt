@@ -4,6 +4,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import slop.miho.chumpy.db.ProfileEntity
@@ -72,5 +73,41 @@ class OutboundBuilderTest {
             password = "b831381d-6324-4d53-ad4f-8cda48b30811",
         )
         assertTrue(OutboundBuilder.build(profile)["streamSettings"] == null)
+    }
+
+    @Test
+    fun `tls falls back serverName to host when sni is blank`() {
+        val profile = ProfileEntity(
+            id = "1",
+            subscriptionId = null,
+            type = ProfileType.VMESS,
+            server = "1.2.3.4",
+            serverPort = 443,
+            password = "b831381d-6324-4d53-ad4f-8cda48b30811",
+            network = "ws",
+            host = "cdn.example.com",
+            security = "tls",
+            sni = "",
+        )
+        val tls = OutboundBuilder.build(profile)["streamSettings"]!!.jsonObject["tlsSettings"]!!.jsonObject
+        assertEquals("cdn.example.com", tls["serverName"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `removed h2 transport throws a clear error instead of building broken stream settings`() {
+        val profile = ProfileEntity(
+            id = "1",
+            subscriptionId = null,
+            type = ProfileType.VLESS,
+            server = "example.com",
+            serverPort = 443,
+            password = "b831381d-6324-4d53-ad4f-8cda48b30811",
+            network = "h2",
+            security = "tls",
+        )
+        val ex = assertThrows(IllegalArgumentException::class.java) {
+            OutboundBuilder.build(profile)
+        }
+        assertTrue(ex.message!!.contains("HTTP/2"))
     }
 }

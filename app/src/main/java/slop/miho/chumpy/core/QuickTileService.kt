@@ -105,29 +105,31 @@ class QuickTileService : TileService() {
     private fun updateTile() {
         val tile = qsTile ?: return
         val hasConfig = CoreConfigFile.has(this)
-        val up = XrayCore.currentStatus().state == TunnelState.UP
+        val status = XrayCore.currentStatus()
+        val up = status.state == TunnelState.UP
+        val connecting = status.state == TunnelState.CONNECTING
         tile.label = getString(R.string.app_name)
         // The server the tile's tap answers with, told under the label wherever the
         // platform carries a subtitle at all — the picked profile's name without its flag
         // emoji, "unknown server" when the name went missing, nothing when there is no
         // config to connect.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = if (hasConfig) {
-                CoreConfigFile.readProfileName(this)?.let(::stripFlag)
+            tile.subtitle = when {
+                connecting -> getString(R.string.notif_connecting)
+                hasConfig -> CoreConfigFile.readProfileName(this)?.let(::stripFlag)
                     ?: getString(R.string.notif_profile_unknown)
-            } else {
-                null
+                else -> null
             }
         }
         // Distinct resources per state also defeat SystemUI's per-resId tile icon caching;
         // while down the shield's glyph stays crossed out in the familiar dim gray.
         tile.icon = when {
-            !up -> Icon.createWithResource(this, R.drawable.ic_tile_off)
+            !up && !connecting -> Icon.createWithResource(this, R.drawable.ic_tile_off)
             else -> variantIcon(SettingsStore.tileSettings(this).iconVariant)
         }
         tile.state = when {
             !hasConfig -> Tile.STATE_UNAVAILABLE
-            up -> Tile.STATE_ACTIVE
+            up || connecting -> Tile.STATE_ACTIVE
             else -> Tile.STATE_INACTIVE
         }
         tile.updateTile()

@@ -5,6 +5,27 @@ import androidx.core.graphics.get
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.os.Build
+import android.view.View
+import android.view.WindowManager
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import slop.miho.chumpy.data.WallpaperPalette
 import androidx.exifinterface.media.ExifInterface
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Box
@@ -76,6 +97,19 @@ val LocalSurfaceOpacity = staticCompositionLocalOf { 1f }
  * composes the wallpaper layer.
  */
 val LocalHasWallpaper = staticCompositionLocalOf { false }
+
+/**
+ * Recorded wallpaper backdrop layer provided on Home (Android 12+) so Home's server card
+ * can draw a real RenderEffect-blurred glass slice without recording or slowing down lists.
+ */
+val LocalWallpaperLayer = staticCompositionLocalOf<GraphicsLayer?> { null }
+
+/**
+ * Continuous visibility factor (0..1) of Home's frosted glass backdrop as the user swipes
+ * or transitions away from Home and back, read inside layer and draw blocks so transitions
+ * fade smoothly without recomposing the card.
+ */
+val LocalHomeGlassProgress = staticCompositionLocalOf<() -> Float> { { 1f } }
 
 /**
  * Whether the wallpaper behind the screen is dimmed dark enough that bare text — the words
@@ -225,6 +259,7 @@ internal fun WallpaperBackdrop(
     desaturate: () -> Float = { 0f },
     offsetX: () -> Float = { 0f },
     offsetY: () -> Float = { 0f },
+    parallaxFraction: () -> Float = { 0f },
 ) {
     val image = wallpaper.image
     val gif = rememberGifWallpaper(wallpaper)
@@ -259,7 +294,10 @@ internal fun WallpaperBackdrop(
                     // there is no slack, the picture sits centered in its letterbox.
                     val slackX = (w - size.width) / 2f
                     val slackY = (h - size.height) / 2f
-                    val tx = if (slackX > 0f) (offsetX * slackX).coerceIn(-slackX, slackX) else 0f
+                    val baseTx = if (slackX > 0f) offsetX * slackX else 0f
+                    val maxParallaxPx = minOf(slackX, size.width * 0.045f).coerceAtLeast(0f)
+                    val parallaxTx = parallaxFraction() * maxParallaxPx
+                    val tx = if (slackX > 0f) (baseTx + parallaxTx).coerceIn(-slackX, slackX) else 0f
                     val ty = if (slackY > 0f) (offsetY * slackY).coerceIn(-slackY, slackY) else 0f
                     // The offline grayscale lives on the picture alone: the theme's colors
                     // and everything drawn over it keep theirs, so the drain is a filter on
@@ -538,3 +576,139 @@ private const val TAG = "Chumpy/Wallpaper"
 
 /** Alpha below this reads as empty: a soft export edge or a compression ghost, not ink. */
 private const val TRIM_ALPHA = 16
+
+private val CardGlassBlur = 22.dp
+
+/**
+ * Draws the blurred wallpaper slice behind a glass card's content on Android 12+ and
+ * smoothly crossfades into the plain surface fill as [progress] moves from 1 (on Home)
+ * toward 0 (swiping away from Home), keeping text razor-sharp and avoiding abrupt snaps.
+ */
+@Composable
+fun HomeGlassBackdrop(
+    cardOffset: () -> Offset,
+    baseColor: Color,
+    plainAlpha: Float,
+    glassTintAlpha: Float,
+    progress: () -> Float = LocalHomeGlassProgress.current,
+    modifier: Modifier = Modifier,
+) {
+    val backdrop = LocalWallpaperLayer.current
+    val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdrop != null
+    if (canBlur) {
+        Box(
+            modifier
+                .graphicsLayer {
+                    val p = progress().coerceIn(0f, 1f)
+                    alpha = p
+                    val radius = CardGlassBlur.toPx()
+                    renderEffect = if (p > 0.001f) {
+                        BlurEffect(radius, radius, TileMode.Clamp)
+                    } else {
+                        null
+                    }
+                    clip = true
+                }
+                .drawBehind {
+                    val p = progress().coerceIn(0f, 1f)
+                    if (p <= 0.001f) return@drawBehind
+                    val offset = cardOffset()
+                    translate(-offset.x, -offset.y) {
+                        drawLayer(backdrop)
+                    }
+                },
+        )
+    }
+    Box(
+        modifier.drawBehind {
+            val p = if (canBlur) progress().coerceIn(0f, 1f) else 0f
+            val alpha = (plainAlpha + (glassTintAlpha - plainAlpha) * p).coerceIn(0f, 1f)
+            if (alpha > 0.001f) {
+                drawRect(baseColor.copy(alpha = alpha))
+            }
+        },
+    )
+}
+
+/**
+ * Material 3 AlertDialog with Android 12+ RenderEffect blur when shown over a wallpaper.
+ * Uses WindowManager cross-window blur when supported by the ROM and falls back to a
+ * hardware RenderEffect blur on the host window view when OEMs disable cross-window blur.
+ */
+@Composable
+fun WallpaperAlertDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: @Composable (() -> Unit)? = null,
+    icon: @Composable (() -> Unit)? = null,
+    title: @Composable (() -> Unit)? = null,
+    text: @Composable (() -> Unit)? = null,
+    properties: DialogProperties = DialogProperties(),
+) {
+    val context = LocalContext.current
+    val settings = LocalUiSettings.current
+    val hasWallpaper = LocalHasWallpaper.current || remember(context) { WallpaperRegistry.current(context) != null }
+    val glassOn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasWallpaper && settings.glassSurfaces
+    val hostView = LocalView.current
+    val containerColor = if (glassOn) {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.76f)
+    } else {
+        AlertDialogDefaults.containerColor
+    }
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        confirmButton = confirmButton,
+        modifier = modifier,
+        dismissButton = dismissButton,
+        icon = icon,
+        title = title,
+        text = {
+            if (glassOn) {
+                DialogWindowBlurEffect(hostView = hostView)
+            }
+            text?.invoke()
+        },
+        containerColor = containerColor,
+        properties = properties,
+    )
+}
+
+@Composable
+private fun DialogWindowBlurEffect(hostView: View) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    val dialogView = LocalView.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val bgBlurPx = with(density) { 24.dp.roundToPx() }
+    val behindBlurPx = with(density) { 16.dp.roundToPx() }
+    val fallbackBlurPx = with(density) { 14.dp.toPx() }
+    DisposableEffect(dialogView, hostView) {
+        val dialogWindow = (dialogView.parent as? DialogWindowProvider)?.window
+        val wm = hostView.context.getSystemService(WindowManager::class.java)
+        val crossWindowBlur = wm?.isCrossWindowBlurEnabled == true
+        if (dialogWindow != null && crossWindowBlur) {
+            runCatching {
+                dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                dialogWindow.attributes = dialogWindow.attributes.apply {
+                    blurBehindRadius = behindBlurPx
+                }
+                dialogWindow.setBackgroundBlurRadius(bgBlurPx)
+            }
+        } else {
+            runCatching {
+                hostView.setRenderEffect(
+                    android.graphics.RenderEffect.createBlurEffect(
+                        fallbackBlurPx,
+                        fallbackBlurPx,
+                        android.graphics.Shader.TileMode.CLAMP,
+                    ),
+                )
+            }
+        }
+        onDispose {
+            if (!crossWindowBlur) {
+                runCatching { hostView.setRenderEffect(null) }
+            }
+        }
+    }
+}
