@@ -73,6 +73,13 @@
     <string name="subscription_unlimited">unlimited</string>
     <string name="subscription_updated_at">Updated at %1$s</string>
     <string name="subscription_updated_ago">Updated %1$s ago</string>
+    <string name="config_select">Select</string>
+    <string name="config_selected">Selected: %1$d</string>
+    <string name="config_confirm_many">Delete selected configs (%1$d)?</string>
+    <string name="config_select_all">Select all</string>
+    <string name="config_clear_selection">Clear selection</string>
+    <string name="config_delete_warning">To restore these configs, import them again.</string>
+    <string name="config_disconnect_warning">The active connection will stop. To restore these configs, import them again.</string>
     <string name="config_delete_title">Delete this config?</string>
     <string name="subscription_delete_title">Delete this subscription?</string>
     <string name="card_menu_pin">Pin</string>
@@ -421,8 +428,10 @@
     <string name="error_h2_transport_removed">Legacy HTTP/2 (h2) transport was removed from Xray core. Choose another server.</string>
     <string name="per_app_system_apps">Show system apps</string>
     <string name="per_app_system_apps_hint">Include Android services and preinstalled apps</string>
-    <string name="settings_auto_ping">Automatic server checks</string>
-    <string name="settings_auto_ping_hint">Check servers on launch and when the network changes</string>
+    <string name="settings_auto_ping">Auto ping</string>
+    <string name="settings_auto_ping_hint">Check new and unreachable servers on startup and list updates, and all servers when the network changes</string>
+    <string name="settings_auto_ping_start_only">Only on startup and list updates</string>
+    <string name="settings_auto_ping_network_only">Only when the network changes</string>
     <string name="settings_hide_duplicate_profiles">Hide duplicate profiles</string>
     <string name="settings_hide_duplicate_profiles_hint">Combine identical connections and auto-selection groups in the list</string>
     <string name="servers_search_action">Search and filter</string>

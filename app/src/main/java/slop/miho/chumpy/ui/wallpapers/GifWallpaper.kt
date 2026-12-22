@@ -27,19 +27,23 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.IOException
 import kotlin.math.roundToInt
 
 @Composable
 internal fun rememberGifWallpaper(wallpaper: DecodedWallpaper): GifWallpaper? {
     val file = wallpaper.gifFile ?: return null
+    return rememberAnimatedGif(file, wallpaper)
+}
+
+@Composable
+internal fun rememberAnimatedGif(file: File, version: Any, maxDimension: Int = 1080): GifWallpaper? {
     if (Build.VERSION.SDK_INT < 28) return null
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     if (lifecycleState != Lifecycle.State.RESUMED) return null
 
-    return key(wallpaper) {
+    return key(file, version, maxDimension) {
         val gif by produceState<GifWallpaper?>(null) {
-            value = withContext(Dispatchers.IO) { GifWallpaper.decode(file) }
+            value = withContext(Dispatchers.IO) { GifWallpaper.decode(file, maxDimension) }
         }
         gif?.let { animation ->
             DisposableEffect(animation) {
@@ -96,21 +100,21 @@ internal class GifWallpaper private constructor(private val drawable: Drawable) 
 
     companion object {
         @RequiresApi(28)
-        fun decode(file: File): GifWallpaper? {
+        fun decode(file: File, maxDimension: Int): GifWallpaper? {
             val drawable = try {
                 ImageDecoder.decodeDrawable(ImageDecoder.createSource(file)) { decoder, info, _ ->
                     val width = info.size.width
                     val height = info.size.height
                     val longest = maxOf(width, height)
-                    if (longest > MAX_GIF_DIMENSION) {
-                        val scale = MAX_GIF_DIMENSION.toDouble() / longest
+                    if (longest > maxDimension) {
+                        val scale = maxDimension.toDouble() / longest
                         decoder.setTargetSize(
                             (width * scale).roundToInt().coerceAtLeast(1),
                             (height * scale).roundToInt().coerceAtLeast(1),
                         )
                     }
                 }
-            } catch (_: IOException) {
+            } catch (_: Exception) {
                 return null
             }
             return (drawable as? AnimatedImageDrawable)?.let {
@@ -119,6 +123,5 @@ internal class GifWallpaper private constructor(private val drawable: Drawable) 
             }
         }
 
-        private const val MAX_GIF_DIMENSION = 1080
     }
 }

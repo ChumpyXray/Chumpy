@@ -253,8 +253,9 @@ object SettingsStore {
         settingsState.value = updated
         // Only settings that actually affect the launcher widget's paint or labels trigger
         // a debounced repaint, avoiding broadcast storms while dragging wallpaper/blur sliders.
-        if (old.themeMode != updated.themeMode || old.accent != updated.accent ||
-            old.customAccent != updated.customAccent || old.maskAddresses != updated.maskAddresses) {
+        if (old.themeMode != updated.themeMode || old.flagStyle != updated.flagStyle ||
+            old.accent != updated.accent || old.customAccent != updated.customAccent ||
+            old.maskAddresses != updated.maskAddresses) {
             publishWidget(context)
         }
         if (old.iconVariant != updated.iconVariant || old.accent != updated.accent ||

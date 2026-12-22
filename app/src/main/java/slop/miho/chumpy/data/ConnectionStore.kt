@@ -1,6 +1,7 @@
 package slop.miho.chumpy.data
 
 import android.content.Context
+import android.content.res.Configuration
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,6 +67,7 @@ data class ConnectionSettings(
     /** The URL real delay measurements fetch through the tested outbound. */
     val delayTestUrl: String = XrayConfigBuilder.DEFAULT_TEST_URL,
     val autoPing: Boolean = false,
+    val pingOnNetworkChange: Boolean = false,
     val hideDuplicateProfiles: Boolean = false,
     /** Packages the tunnel leaves alone — the per-app bypass list, v2rayNG's arrangement. */
     val bypassedApps: Set<String> = emptySet(),
@@ -111,6 +113,14 @@ data class ConnectionSettings(
 
 object ConnectionStore {
     private const val PREFS = "connection_settings"
+    private const val KEY_PING_START = "ping_on_start"
+    private const val KEY_PING_NETWORK = "ping_on_network_change"
+
+    // Older versions wrote true even when the user never touched the switch.
+    // Require a fresh opt-in on phones, retaining the previous behaviour on TV.
+    private fun legacyPing(context: Context, enabled: Boolean): Boolean =
+        enabled && (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) ==
+            Configuration.UI_MODE_TYPE_TELEVISION
 
     private val state = MutableStateFlow(ConnectionSettings())
     private var seeded = false
@@ -127,12 +137,15 @@ object ConnectionStore {
 
     @Synchronized
     fun update(context: Context, transform: (ConnectionSettings) -> ConnectionSettings) {
-        val updated = transform(settings(context).value)
+        val old = settings(context).value
+        val updated = transform(old)
         write(context, updated)
         state.value = updated
-        // The launcher orb shows the selection and its pins; a write here is its
-        // repaint telling.
-        slop.miho.chumpy.widget.OrbWidget.tell(context)
+        if (old.selectedProfileId != updated.selectedProfileId ||
+            old.selectedSubscriptionId != updated.selectedSubscriptionId ||
+            old.serversSort != updated.serversSort) {
+            slop.miho.chumpy.widget.OrbWidget.tell(context)
+        }
     }
 
     /**
@@ -154,7 +167,8 @@ object ConnectionStore {
             bypassedApps = json.optJSONArray(KEY_BYPASS_APPS)?.let { apps ->
                 (0 until apps.length()).map { apps.getString(it) }.toSet()
             } ?: emptySet(),
-            autoPing = json.optBoolean("auto_ping", false),
+            autoPing = json.optBoolean(KEY_PING_START, legacyPing(context, json.optBoolean("auto_ping", true))),
+            pingOnNetworkChange = json.optBoolean(KEY_PING_NETWORK, legacyPing(context, json.optBoolean("auto_ping", true))),
             hideDuplicateProfiles = json.optBoolean("hide_duplicate_profiles", false),
             perAppEnabled = json.optBoolean(KEY_PER_APP, true),
             perAppOnly = json.optBoolean(KEY_PER_APP_ONLY, false),
@@ -189,7 +203,8 @@ object ConnectionStore {
             .put(KEY_ROUTING, settings.routingMode.name)
             .put(KEY_SERVERS_SORT, settings.serversSort.name)
             .put(KEY_TEST_URL, settings.delayTestUrl)
-            .put("auto_ping", settings.autoPing)
+            .put(KEY_PING_START, settings.autoPing)
+            .put(KEY_PING_NETWORK, settings.pingOnNetworkChange)
             .put("hide_duplicate_profiles", settings.hideDuplicateProfiles)
             .put(KEY_BYPASS_APPS, JSONArray(settings.bypassedApps.sorted()))
             .put(KEY_PER_APP, settings.perAppEnabled)
@@ -222,7 +237,8 @@ object ConnectionStore {
             delayTestUrl = prefs.getString(KEY_TEST_URL, null)?.takeIf { it.isNotBlank() }
                 ?: XrayConfigBuilder.DEFAULT_TEST_URL,
             bypassedApps = prefs.getStringSet(KEY_BYPASS_APPS, null)?.toSet() ?: emptySet(),
-            autoPing = prefs.getBoolean("auto_ping", false),
+            autoPing = prefs.getBoolean(KEY_PING_START, legacyPing(context, prefs.getBoolean("auto_ping", true))),
+            pingOnNetworkChange = prefs.getBoolean(KEY_PING_NETWORK, legacyPing(context, prefs.getBoolean("auto_ping", true))),
             hideDuplicateProfiles = prefs.getBoolean("hide_duplicate_profiles", false),
             perAppEnabled = prefs.getBoolean(KEY_PER_APP, true),
             perAppOnly = prefs.getBoolean(KEY_PER_APP_ONLY, false),
@@ -255,7 +271,8 @@ object ConnectionStore {
             .putString(KEY_ROUTING, settings.routingMode.name)
             .putString(KEY_SERVERS_SORT, settings.serversSort.name)
             .putString(KEY_TEST_URL, settings.delayTestUrl)
-            .putBoolean("auto_ping", settings.autoPing)
+            .putBoolean(KEY_PING_START, settings.autoPing)
+            .putBoolean(KEY_PING_NETWORK, settings.pingOnNetworkChange)
             .putBoolean("hide_duplicate_profiles", settings.hideDuplicateProfiles)
             .putBoolean(KEY_PER_APP, settings.perAppEnabled)
             .putBoolean(KEY_PER_APP_ONLY, settings.perAppOnly)

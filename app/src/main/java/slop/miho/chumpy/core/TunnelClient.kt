@@ -167,7 +167,9 @@ class TunnelClient(context: Context) {
             binder.linkToDeath(deathRecipient, 0)
             try {
                 remote.measureDelay(configJson, testUrl, callback)
-                withTimeoutOrNull(35_000L) { result.await() }
+                // Cancellation releases the caller's slot. Native work stays bounded by
+                // LatencyProbeService's executor and late replies only reach this deferred.
+                withTimeoutOrNull(60_000L) { result.await() }
             } finally {
                 runCatching { binder.unlinkToDeath(deathRecipient, 0) }
             }

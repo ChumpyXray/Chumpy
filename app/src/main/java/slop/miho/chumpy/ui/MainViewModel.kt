@@ -21,6 +21,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -456,7 +457,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val before = connection.value
         ConnectionStore.update(app, transform)
         val after = connection.value
-        if (before.autoPing && !after.autoPing && automaticSweep) cancelServerSweep()
+        if ((sweepTrigger == SweepTrigger.START && before.autoPing && !after.autoPing) ||
+            (sweepTrigger == SweepTrigger.NETWORK && before.pingOnNetworkChange && !after.pingOnNetworkChange)
+        ) cancelServerSweep()
         if (!before.autoPing && after.autoPing) automaticallyCheckedProfiles.clear()
         // A routing change rewrites the running config; the tunnel reloads in place.
         if (before.routingMode != after.routingMode &&
@@ -477,12 +480,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val connectGeneration = java.util.concurrent.atomic.AtomicInteger()
     private val configurationMutex = Mutex()
     private var sweepJob: Job? = null
-    private var automaticSweep = false
+    private enum class SweepTrigger { MANUAL, START, NETWORK }
+    private var sweepTrigger = SweepTrigger.MANUAL
     private var sweepGeneration = 0L
     private val automaticallyCheckedProfiles = mutableSetOf<String>()
 
-    /** The targeted sweep's single row, when the sweep is one balancer's own ask. */
-    private var sweepTargetProfileId: String? = null
+    /** Rows marked pending for a selection or a single balancer. Null for a full sweep. */
+    private var sweepTargetProfileIds: Set<String>? = null
     private var pingNetworkLost = false
     private val pingSemaphore = Semaphore(TunnelClient.MAX_PARALLEL_DELAY_TESTS)
     private val regularPingSemaphore = Semaphore(REGULAR_PING_CONCURRENCY)
@@ -668,7 +672,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 ?: visible.firstOrNull()?.id)
                     }
                     if (selection.autoPing && visible.any { it.needsAutomaticPing() }) {
-                        startServerSweep(true)
+                        startServerSweep(SweepTrigger.START)
                     }
                 }
         }
@@ -1011,35 +1015,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Deletes one loose config — the row's own long press asks for it. The pick clears
-     * with the row if it pointed there; the rest of the group stands.
-     */
-    fun deleteManualProfile(id: String) {
+    fun deleteManualProfiles(ids: Set<String>) {
+        if (ids.isEmpty()) return
         viewModelScope.launch {
             configurationMutex.withLock {
-                invalidateConfiguration(profileId = id)
-                repository.deleteManualProfile(id)
-                if (connection.value.selectedProfileId == id) {
+                val localIds = repository.profilesOf(null).first()
+                    .filter { !it.hidden && it.id in ids }.mapTo(hashSetOf()) { it.id }
+                if (localIds.isEmpty()) return@withLock
+                invalidateConfiguration(profileIds = localIds)
+                repository.deleteManualProfiles(localIds)
+                if (connection.value.selectedProfileId in localIds) {
                     ConnectionStore.update(app) { it.copy(selectedProfileId = null) }
                 }
             }
         }
     }
 
-    private suspend fun invalidateConfiguration(profileId: String? = null, subscriptionId: String? = null) {
+    private suspend fun invalidateConfiguration(profileIds: Set<String> = emptySet(), subscriptionId: String? = null) {
         withContext(Dispatchers.IO) {
             synchronized(CoreConfigFile) {
                 val snapshot = CoreConfigFile.snapshot(app)
-                val selectionMatches = profileId != null && connection.value.selectedProfileId == profileId ||
+                val selectionMatches = connection.value.selectedProfileId in profileIds ||
                     subscriptionId != null && connection.value.selectedSubscriptionId == subscriptionId
                 if (selectionMatches) {
                     connectGeneration.incrementAndGet()
                     connectJob?.cancel()
                 }
                 val matches = snapshot != null && (
-                    profileId != null && (snapshot.profileId == profileId ||
-                        snapshot.profileId == null && connection.value.selectedProfileId == profileId) ||
+                    (snapshot.profileId ?: connection.value.selectedProfileId) in profileIds ||
                     subscriptionId != null && (snapshot.subscriptionId == subscriptionId ||
                         subscriptionId == STANDALONE_SUBSCRIPTION_ID && snapshot.subscriptionId == null ||
                         snapshot.profileId == null && connection.value.selectedSubscriptionId == subscriptionId))
@@ -1144,7 +1147,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pingNetworkLost = network == null
                 cancelServerSweep()
                 individualPings.values.toList().forEach { it.cancel() }
-                if (!pingNetworkLost && connection.value.autoPing) startServerSweep(automatic = false, automaticRequest = true)
+                if (!pingNetworkLost) startServerSweep(SweepTrigger.NETWORK)
             }
         }
     }
@@ -1155,14 +1158,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * every profile's chip answers with its own number — or a dash, when the server is
      * unreachable.
      */
-    fun pingServers() = startServerSweep(automatic = false)
+    fun pingServers() = startServerSweep(SweepTrigger.MANUAL)
+
+    fun pingSelected(ids: Set<String>) {
+        if (ids.isNotEmpty()) startServerSweep(SweepTrigger.MANUAL, targetProfileIds = ids)
+    }
 
     private fun cancelServerSweep() {
         sweepGeneration++
         sweepJob?.cancel()
         sweepJob = null
-        val target = sweepTargetProfileId
-        sweepTargetProfileId = null
+        val target = sweepTargetProfileIds
+        sweepTargetProfileIds = null
         _servers.update {
             it.copy(
                 isPinging = false,
@@ -1175,23 +1182,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun ProfileEntity.needsAutomaticPing(): Boolean =
         id !in automaticallyCheckedProfiles && (lastTestAt == null || (testDelayMillis ?: -1L) < 0L)
 
-    private fun startServerSweep(automatic: Boolean, targetProfileId: String? = null, automaticRequest: Boolean = automatic) {
-        if (automaticRequest && (!connection.value.autoPing || pingNetworkLost)) return
-        if (automatic && (!connection.value.autoPing || pingNetworkLost || sweepJob?.isActive == true)) return
+    private fun startServerSweep(trigger: SweepTrigger, targetProfileIds: Set<String>? = null) {
+        if (pingNetworkLost) return
+        val onlyPending = trigger == SweepTrigger.START
+        if (onlyPending && (!connection.value.autoPing || sweepJob?.isActive == true)) return
+        if (trigger == SweepTrigger.NETWORK && !connection.value.pingOnNetworkChange) return
         val targets = _servers.value.profiles.filter {
-            (targetProfileId == null || it.id == targetProfileId) && (!automatic || it.needsAutomaticPing())
+            (targetProfileIds == null || it.id in targetProfileIds) && (!onlyPending || it.needsAutomaticPing())
         }
         if (targets.isEmpty()) return
         val subscriptionId = targets.first().subscriptionId
         if (subscriptionId != selectedSubscriptionId.value?.takeUnless { it == STANDALONE_SUBSCRIPTION_ID }) return
-        automaticSweep = automaticRequest
+        sweepTrigger = trigger
         val generation = ++sweepGeneration
         sweepJob?.cancel()
         // A new sweep takes over whatever the old one was asking: the old target's
         // strike comes off (the new sweep answers it, or the ask was abandoned),
         // the new target's goes on.
-        val previousTarget = sweepTargetProfileId
-        sweepTargetProfileId = targetProfileId
+        val previousTarget = sweepTargetProfileIds
+        sweepTargetProfileIds = targetProfileIds
         _servers.update {
             val cleared = if (previousTarget == null) it.pingingIds else it.pingingIds - previousTarget
             it.copy(
@@ -1199,8 +1208,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // A full sweep stamps its start: every answer older than the stamp is the
                 // last one standing, and the rows strike it through until their own fresh
                 // one lands. A balancer's single-target sweep asks its members alone.
-                pingStartedAt = if (targetProfileId == null) System.currentTimeMillis() else null,
-                pingingIds = if (targetProfileId == null) cleared else cleared + targetProfileId,
+                pingStartedAt = if (targetProfileIds == null) System.currentTimeMillis() else null,
+                pingingIds = if (targetProfileIds == null) cleared else cleared + targetProfileIds,
             )
         }
         sweepJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
@@ -1223,9 +1232,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     REGULAR_PING_CONCURRENCY
                 }
                 val queue = withContext(Dispatchers.Default) { serverProbeQueue(profiles) }
-                Log.i("Chumpy/Ping", "Sweep $generation started: automatic=$automatic, targets=${targets.size}, probes=${queue.size}, parallelism=$parallelism")
+                Log.i("Chumpy/Ping", "Sweep $generation started: trigger=$trigger, targets=${targets.size}, probes=${queue.size}, parallelism=$parallelism")
                 val largeList = parallelism > REGULAR_PING_CONCURRENCY
-                val retryTimeout = targetProfileId != null || queue.size <= REGULAR_PING_CONCURRENCY
+                val retryTimeout = targetProfileIds?.size == 1 || queue.size <= REGULAR_PING_CONCURRENCY
                 coroutineScope {
                     val results = Channel<Pair<String, Long?>>(Channel.UNLIMITED)
                     val writer = launch {
@@ -1255,6 +1264,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             // Mark completed probes before Room emits, without consuming cancelled queue entries.
                             automaticallyCheckedProfiles.addAll(batch.map { it.first })
                             repository.setProfileDelays(batch, System.currentTimeMillis())
+                            if (targetProfileIds != null && generation == sweepGeneration) {
+                                val done = batch.mapTo(hashSetOf()) { it.first }
+                                _servers.update { it.copy(pingingIds = it.pingingIds - done) }
+                            }
                         }
                     }
                     try {
@@ -1285,19 +1298,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val elapsed = android.os.SystemClock.elapsedRealtime() - started
                 Log.i("Chumpy/Ping", "Sweep $generation finished: completed=$completed, results=$received, reachable=$reachable, elapsedMs=$elapsed")
                 if (generation == sweepGeneration) {
-                    sweepTargetProfileId = null
+                    sweepTargetProfileIds = null
                     _servers.update { s ->
                         s.copy(
                             isPinging = false,
                             pingStartedAt = null,
-                            pingingIds = if (targetProfileId == null) s.pingingIds else s.pingingIds - targetProfileId,
+                            pingingIds = if (targetProfileIds == null) s.pingingIds else s.pingingIds - targetProfileIds,
                         )
                     }
                     sweepJob = null
                     // Pick up new rows and interrupted automatic probes. A failed sweep
                     // must not recursively restart itself if the database is unavailable.
                     if (completed && currentCoroutineContext().isActive) {
-                        startServerSweep(automatic = true)
+                        startServerSweep(SweepTrigger.START)
                     }
                 }
             }
@@ -1323,7 +1336,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun pingServer(id: String) {
         val profile = _servers.value.profiles.firstOrNull { it.id == id } ?: return
         if (profile.type == ProfileType.BALANCER) {
-            startServerSweep(automatic = false, targetProfileId = id)
+            startServerSweep(SweepTrigger.MANUAL, targetProfileIds = setOf(id))
             return
         }
         individualPings[id]?.cancel()
@@ -1634,11 +1647,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         /** How long the loops wait after the tunnel comes up before collecting anything. */
         const val STATS_START_DELAY_MILLIS = 3_000L
-
-        /** The loops' background stride: the app gone from screen, the history keeps
-         *  trickling in — rare enough to be cheap, often enough to stay warm. */
-        const val BACKGROUND_SAMPLE_MILLIS = 30_000L
-        const val BACKGROUND_PROBE_MILLIS = 30_000L
 
         /** The warning window and threshold: failed probes over the last two minutes above
          *  10% trip the red chips on the stats screen and home. */

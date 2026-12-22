@@ -797,6 +797,26 @@ fun ConnectionScreen(
                 )
             },
         )
+        SettingsGroup(
+            {
+                // Keep a previous single-trigger choice until the user changes it.
+                ToggleRow(
+                    title = stringResource(R.string.settings_auto_ping),
+                    supporting = stringResource(
+                        when {
+                            connection.autoPing == connection.pingOnNetworkChange -> R.string.settings_auto_ping_hint
+                            connection.autoPing -> R.string.settings_auto_ping_start_only
+                            else -> R.string.settings_auto_ping_network_only
+                        },
+                    ),
+                    icon = R.drawable.ic_speed_normal,
+                    checked = connection.autoPing || connection.pingOnNetworkChange,
+                    onChange = { enabled ->
+                        onChangeConnection { it.copy(autoPing = enabled, pingOnNetworkChange = enabled) }
+                    },
+                )
+            },
+        )
         // The tunnel's own afterlife, apart from what it carries: whether a fall gets back
         // up on its own. Off (the default), the fall stands and the alert's Reconnect is
         // the way back by the user's own hand; on, the answer is immediate — the climb
@@ -994,12 +1014,6 @@ fun ConnectionScreen(
                     supporting = stringResource(R.string.settings_hide_duplicate_profiles_hint),
                     icon = R.drawable.ic_servers, checked = connection.hideDuplicateProfiles,
                     onChange = { enabled -> onChangeConnection { it.copy(hideDuplicateProfiles = enabled) } })
-            },
-            {
-                ToggleRow(title = stringResource(R.string.settings_auto_ping),
-                    supporting = stringResource(R.string.settings_auto_ping_hint),
-                    icon = R.drawable.ic_speed_normal, checked = connection.autoPing,
-                    onChange = { enabled -> onChangeConnection { it.copy(autoPing = enabled) } })
             },
             {
                 TestUrlRow(

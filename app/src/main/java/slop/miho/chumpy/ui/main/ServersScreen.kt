@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -97,6 +98,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
@@ -211,10 +213,11 @@ fun ServersScreen(
     onUpdate: () -> Unit,
     onPing: () -> Unit,
     onPingServer: (String) -> Unit,
+    onPingSelected: (Set<String>) -> Unit,
     onSelectSubscription: (String) -> Unit,
     onAddSubscription: (url: String, name: String?, onDone: (String?) -> Unit) -> Unit,
     onDeleteSubscription: (String) -> Unit,
-    onDeleteManualProfile: (String) -> Unit,
+    onDeleteManualProfile: (Set<String>) -> Unit,
     onTogglePinned: (String, Boolean) -> Unit,
     onToggleSubscriptionPinned: (String, Boolean) -> Unit,
     onToggleConcealed: (String, Boolean) -> Unit,
@@ -247,6 +250,46 @@ fun ServersScreen(
     val context = LocalContext.current
     val uiSettings = LocalUiSettings.current
     val hasActiveFilter = searchQuery.isNotBlank() || protocolFilter.isNotEmpty() || aliveOnly
+    var selection by rememberSaveable(selectedSubscription?.id) { mutableStateOf<List<String>?>(null) }
+    var confirmingSelection by rememberSaveable(selectedSubscription?.id) { mutableStateOf(false) }
+    val baseRows = remember(state.profiles, state.concealed, revealConcealed, state.sort) {
+        if (revealConcealed) (state.profiles + state.concealed).sortedWith(state.sort.comparator())
+        else state.profiles
+    }
+    val rows = remember(baseRows, searchQuery, protocolFilter, aliveOnly, uiSettings.maskAddresses) {
+        val query = searchQuery.trim()
+        if (query.isEmpty() && protocolFilter.isEmpty() && !aliveOnly) {
+            baseRows
+        } else {
+            baseRows.filter { profile ->
+                val matchesProto = when (protocolFilter) {
+                    "VLESS" -> profile.type == ProfileType.VLESS
+                    "HY2" -> profile.type == ProfileType.HYSTERIA2
+                    else -> true
+                }
+                val matchesAlive = !aliveOnly || (profile.testDelayMillis ?: -1L) >= 0L
+                val matchesQuery = query.isEmpty() ||
+                    profile.remarks.contains(query, ignoreCase = true) ||
+                    (!uiSettings.maskAddresses && profile.server.contains(query, ignoreCase = true)) ||
+                    profile.type.name.contains(query, ignoreCase = true)
+                matchesProto && matchesAlive && matchesQuery
+            }
+        }
+    }
+    val manualConfigs = selectedSubscription?.id == STANDALONE_SUBSCRIPTION_ID
+    val selectableIds = remember(rows, manualConfigs) {
+        if (manualConfigs) rows.filter { it.subscriptionId == null }.mapTo(linkedSetOf()) { it.id } else emptySet()
+    }
+    val selecting = selection != null && selectableIds.isNotEmpty()
+    val selectedIds = remember(selection, selectableIds) { selection.orEmpty().intersect(selectableIds) }
+    fun closeSelection() {
+        selection = null
+        confirmingSelection = false
+    }
+
+    fun cancelSelectionAction() {
+        if (confirmingSelection) confirmingSelection = false else closeSelection()
+    }
 
     // Back closes the fold the way a tap anywhere over the dimmed list does — but the
     // gesture gets to lead it. The fold keeps two clocks of its own, the same two the
@@ -297,7 +340,7 @@ fun ServersScreen(
 
     val pageOnStage = slop.miho.chumpy.ui.wallpapers.LocalPageOnStage.current
     val controller = slop.miho.chumpy.ui.components.LocalInputMode.current == slop.miho.chumpy.ui.components.InputMode.CONTROLLER
-    BackHandler(enabled = pageOnStage && !dropdownOpen && (searchExpanded || hasActiveFilter)) {
+    BackHandler(enabled = pageOnStage && !selecting && !dropdownOpen && (searchExpanded || hasActiveFilter)) {
         if (hasActiveFilter) {
             searchQuery = ""
             protocolFilter = ""
@@ -306,6 +349,10 @@ fun ServersScreen(
             searchExpanded = false
         }
     }
+    LaunchedEffect(pageOnStage, selectableIds.isEmpty()) {
+        if (!pageOnStage || selectableIds.isEmpty()) closeSelection()
+    }
+    BackHandler(enabled = pageOnStage && selecting) { cancelSelectionAction() }
     BackHandler(enabled = pageOnStage && controller && dropdownOpen) { dropdownOpen = false }
     PredictiveBackHandler(enabled = pageOnStage && !controller && dropdownOpen) { progress ->
         try {
@@ -377,7 +424,7 @@ fun ServersScreen(
     WavyPullToRefreshBox(
         isRefreshing = state.isPinging,
         onRefresh = onPing,
-        enabled = state.profiles.isNotEmpty(),
+        enabled = !selecting && state.profiles.isNotEmpty(),
         modifier = modifier.fillMaxSize(),
     ) { pullShift ->
         // Rows travel under the status bar and the floating bar (fading out behind the
@@ -386,162 +433,185 @@ fun ServersScreen(
             .calculateTopPadding() + 24.dp
         val bottomContentPadding = WindowInsets.navigationBars.asPaddingValues()
             .calculateBottomPadding() + LocalBarReservedHeight.current
-        val baseRows = remember(state.profiles, state.concealed, revealConcealed, state.sort) {
-            if (revealConcealed) (state.profiles + state.concealed).sortedWith(
-                state.sort.comparator(),
-            ) else state.profiles
-        }
-        val rows = remember(baseRows, searchQuery, protocolFilter, aliveOnly, uiSettings.maskAddresses) {
-            val query = searchQuery.trim()
-            if (query.isEmpty() && protocolFilter.isEmpty() && !aliveOnly) {
-                baseRows
-            } else {
-                baseRows.filter { profile ->
-                    val matchesProto = when (protocolFilter) {
-                        "VLESS" -> profile.type == ProfileType.VLESS
-                        "HY2" -> profile.type == ProfileType.HYSTERIA2
-                        else -> true
-                    }
-                    val matchesAlive = !aliveOnly || (profile.testDelayMillis ?: -1L) >= 0L
-                    val matchesQuery = query.isEmpty() ||
-                        profile.remarks.contains(query, ignoreCase = true) ||
-                        (!uiSettings.maskAddresses && profile.server.contains(query, ignoreCase = true)) ||
-                        profile.type.name.contains(query, ignoreCase = true)
-                    matchesProto && matchesAlive && matchesQuery
-                }
-            }
-        }
         val foldAlpha = lerp(1f, 0.45f, foldShown())
         val headerAlpha by animateFloatAsState(
             targetValue = if (menuHost != null) 0.45f else foldAlpha,
             animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(), label = "servers dim",
         )
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize().screenPadding(),
-            contentPadding = remember(topContentPadding, bottomContentPadding, pullShift) {
-                pullShiftedPadding(topContentPadding, bottomContentPadding, pullShift)
-            },
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            state.error?.let { error ->
-                item(key = "error") {
+        Column(Modifier.fillMaxSize()) {
+            if (selecting) {
+                Box(Modifier.screenPadding().padding(top = topContentPadding)) {
+                    val pingable = remember(state.profiles, selectedIds) {
+                        state.profiles.mapNotNullTo(linkedSetOf()) { it.id.takeIf(selectedIds::contains) }
+                    }
+                    ManualSelectionBar(
+                        canPing = pingable.isNotEmpty(),
+                        onPing = { closeSelection(); onPingSelected(pingable) },
+                        count = selectedIds.size,
+                        allSelected = selectedIds.size == selectableIds.size,
+                        confirming = confirmingSelection,
+                        willDisconnect = tunnelUp && state.selectedProfileId in selectedIds,
+                        onCancel = { cancelSelectionAction() },
+                        onToggleAll = {
+                            selection = if (selectedIds.size == selectableIds.size) emptyList() else selectableIds.toList()
+                        },
+                        onDelete = {
+                            if (confirmingSelection) {
+                                closeSelection()
+                                onDeleteManualProfile(selectedIds)
+                            } else confirmingSelection = true
+                        },
+                    )
+                }
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().screenPadding(),
+                contentPadding = remember(selecting, topContentPadding, bottomContentPadding, pullShift) {
+                    pullShiftedPadding(if (selecting) 8.dp else topContentPadding, bottomContentPadding, pullShift)
+                },
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (!selecting) state.error?.let { error ->
+                    item(key = "error") {
+                        Box(Modifier.padding(bottom = 6.dp)) {
+                            ErrorCard(message = stringResource(R.string.subscription_update_failed, error))
+                        }
+                    }
+                }
+                if (!selecting) item(key = "subscription") {
                     Box(Modifier.padding(bottom = 6.dp)) {
-                        ErrorCard(message = stringResource(R.string.subscription_update_failed, error))
+                        SubscriptionCard(subscription = selectedSubscription, isUpdating = state.isUpdating,
+                            expanded = dropdownOpen, dimmed = menuHost != null, week = week,
+                            onToggle = { closeSelection(); dropdownOpen = !dropdownOpen }, onUpdate = onUpdate)
                     }
                 }
-            }
-            item(key = "subscription") {
-                Box(Modifier.padding(bottom = 6.dp)) {
-                    SubscriptionCard(subscription = selectedSubscription, isUpdating = state.isUpdating,
-                        expanded = dropdownOpen, dimmed = menuHost != null, week = week,
-                        onToggle = { dropdownOpen = !dropdownOpen }, onUpdate = onUpdate)
-                }
-            }
-            item(key = "header") {
-                Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                    if (foldShown() > 0f) {
-                        Box(Modifier.fillMaxWidth().clipToBounds()
-                            .layout { measurable, constraints ->
-                                val placeable = measurable.measure(constraints)
-                                val height = (placeable.height * foldShown()).roundToInt()
-                                layout(placeable.width, height) { placeable.place(0, height - placeable.height) }
-                            }.graphicsLayer { alpha = foldFade() }) {
-                            Column(Modifier.padding(bottom = 8.dp)) {
-                                SubscriptionDropdown(
-                                    subscriptions = subscriptions,
-                                    selectedId = selectedSubscription?.id,
-                                    week = week,
-                                    manualCount = manualCount,
-                                    addOpen = addOpen,
-                                    addUrl = addUrl,
-                                    onAddOpenChange = { addOpen = it },
-                                    onAddUrlChange = { addUrl = it },
-                                    onAdd = { url, onDone -> onAddSubscription(url, null, onDone) },
-                                    onSelect = { id ->
-                                        dropdownOpen = false
-                                        if (id != selectedSubscription?.id) onSelectSubscription(id)
-                                    },
-                                    onDeleteRequest = { onDeleteSubscription(it.id) },
-                                    onTogglePinned = onToggleSubscriptionPinned,
-                                    onToggleAutoUpdate = onToggleAutoUpdate,
-                                    menuHost = menuHost,
-                                    onMenuHostChange = { openMenu(it) },
-                                    menuAskingDelete = menuAskingDelete,
-                                    onMenuAskingChange = { menuAskingDelete = it },
-                                    onCopyText = { text -> clipboard.setText(AnnotatedString(text)) },
-                                )
-                            }
-                        }
-                    }
-                    Box {
-                        // The header under the fold or a row's menu is out of play — out of
-                        // touch, and out of the controller's walk: the dim is the button, and
-                        // the dpad may not stop on what the fold has taken off the table. The
-                        // entry wall makes it law at the grant itself — a move aimed under
-                        // the dim dies at its edge.
-                        Column(Modifier
-                            .focusProperties {
-                                val out = menuHost != null || dropdownOpen
-                                canFocus = !out
-                                onEnter = { if (out) cancelFocusChange() }
-                            }) {
-                            // The half-light itself is laid per chip inside: the sort chip
-                            // keeps its full paint while its own menu stands.
-                            ServersHeader(state = state,
-                                expired = selectedSubscription?.let { isExpired(it) } == true,
-                                links = remember(selectedSubscription) {
-                                    listOfNotNull(
-                                        selectedSubscription?.webPageUrl?.let {
-                                            SubscriptionLink(it, R.drawable.ic_public, R.string.subscription_website)
+                if (!selecting) item(key = "header") {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                        if (foldShown() > 0f) {
+                            Box(Modifier.fillMaxWidth().clipToBounds()
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    val height = (placeable.height * foldShown()).roundToInt()
+                                    layout(placeable.width, height) { placeable.place(0, height - placeable.height) }
+                                }.graphicsLayer { alpha = foldFade() }) {
+                                Column(Modifier.padding(bottom = 8.dp)) {
+                                    SubscriptionDropdown(
+                                        subscriptions = subscriptions,
+                                        selectedId = selectedSubscription?.id,
+                                        week = week,
+                                        manualCount = manualCount,
+                                        addOpen = addOpen,
+                                        addUrl = addUrl,
+                                        onAddOpenChange = { addOpen = it },
+                                        onAddUrlChange = { addUrl = it },
+                                        onAdd = { url, onDone -> onAddSubscription(url, null, onDone) },
+                                        onSelect = { id ->
+                                            dropdownOpen = false
+                                            if (id != selectedSubscription?.id) onSelectSubscription(id)
                                         },
-                                        selectedSubscription?.supportUrl?.let {
-                                            SubscriptionLink(it, R.drawable.ic_person, R.string.subscription_support)
-                                        },
+                                        onDeleteRequest = { onDeleteSubscription(it.id) },
+                                        onTogglePinned = onToggleSubscriptionPinned,
+                                        onToggleAutoUpdate = onToggleAutoUpdate,
+                                        menuHost = menuHost,
+                                        onMenuHostChange = { openMenu(it) },
+                                        menuAskingDelete = menuAskingDelete,
+                                        onMenuAskingChange = { menuAskingDelete = it },
+                                        onCopyText = { text -> clipboard.setText(AnnotatedString(text)) },
                                     )
-                                },
-                                announcement = selectedSubscription?.announcement,
-                                calloutsEnabled = !dropdownOpen && menuHost == null,
-                                alpha = headerAlpha,
-                                sortMenuOpen = menuHost == SORT_MENU_HOST,
-                                onSortMenuOpenChange = { openMenu(if (it) SORT_MENU_HOST else null) },
-                                onSort = onSortServers,
-                                revealed = revealConcealed,
-                                onToggleReveal = { revealConcealed = !revealConcealed },
-                                searchHighlighted = searchExpanded || hasActiveFilter,
-                                onToggleSearch = { searchExpanded = !searchExpanded },
-                                compactMode = uiSettings.compactServerList,
-                                onToggleCompact = {
-                                    SettingsStore.update(context) { s ->
-                                        s.copy(compactServerList = !s.compactServerList)
-                                    }
-                                },
-                                onPing = onPing)
-                            AnimatedVisibility(
-                                visible = searchExpanded && (state.profiles.isNotEmpty() || state.concealed.isNotEmpty()),
-                                enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
-                                exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
-                            ) {
-                                ServersSearchBar(
-                                    query = searchQuery,
-                                    onQueryChange = { searchQuery = it },
-                                    protocolFilter = protocolFilter,
-                                    onProtocolFilterChange = { protocolFilter = it },
-                                    aliveOnly = aliveOnly,
-                                    onAliveOnlyChange = { aliveOnly = it },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 8.dp)
-                                        .graphicsLayer { alpha = headerAlpha },
-                                )
+                                }
                             }
                         }
+                        Box {
+                            // The header under the fold or a row's menu is out of play — out of
+                            // touch, and out of the controller's walk: the dim is the button, and
+                            // the dpad may not stop on what the fold has taken off the table. The
+                            // entry wall makes it law at the grant itself — a move aimed under
+                            // the dim dies at its edge.
+                            Column(Modifier
+                                .focusProperties {
+                                    val out = menuHost != null || dropdownOpen
+                                    canFocus = !out
+                                    onEnter = { if (out) cancelFocusChange() }
+                                }) {
+                                // The half-light itself is laid per chip inside: the sort chip
+                                // keeps its full paint while its own menu stands.
+                                ServersHeader(state = state,
+                                    expired = selectedSubscription?.let { isExpired(it) } == true,
+                                    links = remember(selectedSubscription) {
+                                        listOfNotNull(
+                                            selectedSubscription?.webPageUrl?.let {
+                                                SubscriptionLink(it, R.drawable.ic_public, R.string.subscription_website)
+                                            },
+                                            selectedSubscription?.supportUrl?.let {
+                                                SubscriptionLink(it, R.drawable.ic_person, R.string.subscription_support)
+                                            },
+                                        )
+                                    },
+                                    announcement = selectedSubscription?.announcement,
+                                    calloutsEnabled = !dropdownOpen && menuHost == null,
+                                    alpha = headerAlpha,
+                                    sortMenuOpen = menuHost == SORT_MENU_HOST,
+                                    onSortMenuOpenChange = { openMenu(if (it) SORT_MENU_HOST else null) },
+                                    onSort = onSortServers,
+                                    revealed = revealConcealed,
+                                    onToggleReveal = { revealConcealed = !revealConcealed },
+                                    searchHighlighted = searchExpanded || hasActiveFilter,
+                                    onToggleSearch = { searchExpanded = !searchExpanded },
+                                    compactMode = uiSettings.compactServerList,
+                                    onToggleCompact = {
+                                        SettingsStore.update(context) { s ->
+                                            s.copy(compactServerList = !s.compactServerList)
+                                        }
+                                    },
+                                    onPing = onPing)
+                                AnimatedVisibility(
+                                    visible = searchExpanded && (state.profiles.isNotEmpty() || state.concealed.isNotEmpty()),
+                                    enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                                    exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
+                                ) {
+                                    ServersSearchBar(
+                                        query = searchQuery,
+                                        onQueryChange = { searchQuery = it },
+                                        protocolFilter = protocolFilter,
+                                        onProtocolFilterChange = { protocolFilter = it },
+                                        aliveOnly = aliveOnly,
+                                        onAliveOnlyChange = { aliveOnly = it },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 8.dp)
+                                            .graphicsLayer { alpha = headerAlpha },
+                                    )
+                                }
+                            }
+                            if (dropdownOpen) {
+                                // The catcher over the dimmed list: no ripple, no press — a tap
+                                // anywhere over the dim is the fold's own close. A touch catcher
+                                // only: the dpad never stops on it (BACK closes the fold under
+                                // the controller instead) — the entry wall turns the walk away
+                                // at its edge.
+                                Box(Modifier.matchParentSize()
+                                    .focusProperties {
+                                        canFocus = false
+                                        onEnter = { cancelFocusChange() }
+                                    }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() }, indication = null,
+                                    ) { foldPoke(); dropdownOpen = false })
+                            }
+                        }
+                    }
+                }
+                if (rows.isEmpty()) item(key = "empty") {
+                    // The empty state sits under the fold's dim with the rows: same law.
+                    Box(Modifier.graphicsLayer { alpha = headerAlpha }
+                        .focusProperties {
+                            val out = menuHost != null || dropdownOpen
+                            canFocus = !out
+                            onEnter = { if (out) cancelFocusChange() }
+                        }) {
+                        ServersEmpty()
                         if (dropdownOpen) {
-                            // The catcher over the dimmed list: no ripple, no press — a tap
-                            // anywhere over the dim is the fold's own close. A touch catcher
-                            // only: the dpad never stops on it (BACK closes the fold under
-                            // the controller instead) — the entry wall turns the walk away
-                            // at its edge.
                             Box(Modifier.matchParentSize()
                                 .focusProperties {
                                     canFocus = false
@@ -553,85 +623,72 @@ fun ServersScreen(
                         }
                     }
                 }
-            }
-            if (rows.isEmpty()) item(key = "empty") {
-                // The empty state sits under the fold's dim with the rows: same law.
-                Box(Modifier.graphicsLayer { alpha = headerAlpha }
-                    .focusProperties {
-                        val out = menuHost != null || dropdownOpen
-                        canFocus = !out
-                        onEnter = { if (out) cancelFocusChange() }
-                    }) {
-                    ServersEmpty()
-                    if (dropdownOpen) {
-                        Box(Modifier.matchParentSize()
-                            .focusProperties {
-                                canFocus = false
-                                onEnter = { cancelFocusChange() }
-                            }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() }, indication = null,
-                            ) { foldPoke(); dropdownOpen = false })
-                    }
-                }
-            }
-            itemsIndexed(rows, key = { _, profile -> "profile:${profile.id}" }, contentType = { _, _ -> "server" }) { index, profile ->
-                // The rows under the fold or a row's menu are out of play — out of
-                // touch, and out of the controller's walk: the dim is the button, and
-                // the dpad may not stop on what it has taken off the table. The entry
-                // wall makes it law at the grant itself — a move aimed under the dim
-                // dies at its edge, wherever in the list it was headed.
-                // A row that trades its place walks there on the fold's own spring —
-                // the offset rides a graphics layer, so a whole re-sort moving at once
-                // costs layers, never layout passes. The placement alone animates:
-                // rows are never born mid-list, they arrive with a fresh key and land
-                // where the list puts them, no fade to soften what would be a crowd.
-                // While the fold stands or settles the spring steps aside — see
-                // [movesSettled] — so the rows never chase the fold's own clock.
-                Box(Modifier
-                    .then(if (movesSettled && !(state.isPinging && state.sort == ServersSort.PING)) {
-                        Modifier.animateItem(placementSpec = motion.defaultSpatialSpec())
-                    } else {
-                        Modifier
-                    })
-                    .focusProperties {
-                        val out = menuHost != null || dropdownOpen
-                        canFocus = !out
-                        onEnter = { if (out) cancelFocusChange() }
-                    }) {
-                    ServerGroupRow(
-                        profile = profile,
-                        index = index,
-                        total = rows.size,
-                        selectedId = state.selectedProfileId,
-                        flagStyle = flagStyle,
-                        tunnelUp = tunnelUp,
-                        onSelect = onSelect,
-                        onPingServer = onPingServer,
-                        onDelete = { onDeleteManualProfile(it.id) },
-                        onTogglePinned = onTogglePinned,
-                        onToggleConcealed = onToggleConcealed,
-                        menuHost = menuHost,
-                        onMenuHostChange = { openMenu(it) },
-                        menuAskingDelete = menuAskingDelete,
-                        onMenuAskingChange = { menuAskingDelete = it },
-                        onCopyText = { text -> clipboard.setText(AnnotatedString(text)) },
-                        // The fold's half-light rides the row's own layers now — the
-                        // group alpha that used to stand here sheared the pinned row's
-                        // overhanging pin off at the row's edge whenever it dimmed.
-                        foldDim = rowFoldDim,
-                        pingSweepStart = state.pingStartedAt,
-                        isPingingRow = profile.id in state.pingingIds,
-                    )
-                    if (dropdownOpen) {
-                        Box(Modifier.matchParentSize()
-                            .focusProperties {
-                                canFocus = false
-                                onEnter = { cancelFocusChange() }
-                            }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() }, indication = null,
-                            ) { foldPoke(); dropdownOpen = false })
+                itemsIndexed(rows, key = { _, profile -> "profile:${profile.id}" }, contentType = { _, _ -> "server" }) { index, profile ->
+                    // The rows under the fold or a row's menu are out of play — out of
+                    // touch, and out of the controller's walk: the dim is the button, and
+                    // the dpad may not stop on what it has taken off the table. The entry
+                    // wall makes it law at the grant itself — a move aimed under the dim
+                    // dies at its edge, wherever in the list it was headed.
+                    // A row that trades its place walks there on the fold's own spring —
+                    // the offset rides a graphics layer, so a whole re-sort moving at once
+                    // costs layers, never layout passes. The placement alone animates:
+                    // rows are never born mid-list, they arrive with a fresh key and land
+                    // where the list puts them, no fade to soften what would be a crowd.
+                    // While the fold stands or settles the spring steps aside — see
+                    // [movesSettled] — so the rows never chase the fold's own clock.
+                    Box(Modifier
+                        .then(if (movesSettled && !(state.isPinging && state.sort == ServersSort.PING)) {
+                            Modifier.animateItem(placementSpec = motion.defaultSpatialSpec())
+                        } else {
+                            Modifier
+                        })
+                        .focusProperties {
+                            val out = menuHost != null || dropdownOpen
+                            canFocus = !out
+                            onEnter = { if (out) cancelFocusChange() }
+                        }) {
+                        ServerGroupRow(
+                            profile = profile,
+                            index = index,
+                            total = rows.size,
+                            selectedId = state.selectedProfileId,
+                            flagStyle = flagStyle,
+                            tunnelUp = tunnelUp,
+                            onSelect = onSelect,
+                            onPingServer = onPingServer,
+                            onDelete = { onDeleteManualProfile(setOf(it.id)) },
+                            selectionChecked = if (selecting && profile.id in selectableIds) profile.id in selectedIds else null,
+                            selectionEnabled = !confirmingSelection,
+                            onToggleSelection = { checked ->
+                                selection = if (checked) selectedIds.toList() + profile.id else selectedIds.toList() - profile.id
+                            },
+                            onStartSelection = if (profile.id in selectableIds) {
+                                { selection = listOf(profile.id) }
+                            } else null,
+                            onTogglePinned = onTogglePinned,
+                            onToggleConcealed = onToggleConcealed,
+                            menuHost = menuHost,
+                            onMenuHostChange = { openMenu(it) },
+                            menuAskingDelete = menuAskingDelete,
+                            onMenuAskingChange = { menuAskingDelete = it },
+                            onCopyText = { text -> clipboard.setText(AnnotatedString(text)) },
+                            // The fold's half-light rides the row's own layers now — the
+                            // group alpha that used to stand here sheared the pinned row's
+                            // overhanging pin off at the row's edge whenever it dimmed.
+                            foldDim = rowFoldDim,
+                            pingSweepStart = state.pingStartedAt,
+                            isPingingRow = profile.id in state.pingingIds,
+                        )
+                        if (dropdownOpen) {
+                            Box(Modifier.matchParentSize()
+                                .focusProperties {
+                                    canFocus = false
+                                    onEnter = { cancelFocusChange() }
+                                }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() }, indication = null,
+                                ) { foldPoke(); dropdownOpen = false })
+                        }
                     }
                 }
             }
@@ -1330,12 +1387,27 @@ private fun DatabaseTile(
     ) {
         Box(contentAlignment = Alignment.Center) {
             val logo = logoPath?.let { rememberLogo(it, logoVersion) }
+            val animation = if (logo?.gif == true && slop.miho.chumpy.ui.wallpapers.LocalPageOnStage.current) {
+                slop.miho.chumpy.ui.wallpapers.rememberAnimatedGif(File(requireNotNull(logoPath)), logoVersion, 144)
+            } else null
             if (logo != null) {
                 Image(
-                    bitmap = logo,
+                    bitmap = logo.bitmap,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).drawWithContent {
+                        if (animation == null) drawContent() else {
+                            val scale = maxOf(size.width / logo.bitmap.width, size.height / logo.bitmap.height)
+                            val width = (logo.bitmap.width * scale).roundToInt()
+                            val height = (logo.bitmap.height * scale).roundToInt()
+                            with(animation) {
+                                drawFrame(
+                                    androidx.compose.ui.unit.IntOffset((size.width.toInt() - width) / 2, (size.height.toInt() - height) / 2),
+                                    androidx.compose.ui.unit.IntSize(width, height), 0f,
+                                )
+                            }
+                        }
+                    },
                 )
             } else {
                 Icon(
@@ -1348,13 +1420,16 @@ private fun DatabaseTile(
     }
 }
 
+// Cache only a still frame. The animated decoder belongs to the visible header.
+private data class LogoPreview(val bitmap: ImageBitmap, val gif: Boolean)
+
 // A refresh replaces the image at the same path. Reset the remembered bitmap even
 // when Compose reuses this tile for another subscription or another refresh.
 @Composable
-private fun rememberLogo(path: String, version: Long): ImageBitmap? {
+private fun rememberLogo(path: String, version: Long): LogoPreview? {
     val stamp = "$path@$version"
     return androidx.compose.runtime.key(stamp) {
-        produceState<ImageBitmap?>(initialValue = Logos[stamp]) {
+        produceState<LogoPreview?>(initialValue = Logos[stamp]) {
             if (value == null) value = withContext(Dispatchers.IO) {
                 decodeLogoBytes(path)?.also { Logos[stamp] = it }
             }
@@ -1368,32 +1443,33 @@ private fun rememberLogo(path: String, version: Long): ImageBitmap? {
  * with room for a stamp or two of churn.
  */
 private val Logos = java.util.Collections.synchronizedMap(
-    object : LinkedHashMap<String, ImageBitmap>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>): Boolean = size > 32
+    object : LinkedHashMap<String, LogoPreview>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LogoPreview>): Boolean = size > 32
     },
 )
 
-private fun decodeLogoBytes(path: String): ImageBitmap? = try {
+private fun decodeLogoBytes(path: String): LogoPreview? = try {
     val bytes = File(path).readBytes()
     when {
         bytes.size < 8 -> null
         // PNG's own signature.
         bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
             bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte() ->
-            decodePngLogo(bytes)
-        // Everything angle-bracketed is SVG here; the refresh already vetted the body.
-        else -> decodeSvgLogo(bytes)
+            decodeRasterLogo(bytes)?.let { LogoPreview(it, false) }
+        String(bytes, 0, 6, Charsets.US_ASCII) in setOf("GIF87a", "GIF89a") ->
+            decodeRasterLogo(bytes, 144)?.let { LogoPreview(it, true) }
+        else -> decodeSvgLogo(bytes)?.let { LogoPreview(it, false) }
     }
 } catch (_: Exception) {
     null
 }
 
-private fun decodePngLogo(bytes: ByteArray): ImageBitmap? {
+private fun decodeRasterLogo(bytes: ByteArray, limit: Long = 512L): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sample = 1
-    while (bounds.outWidth.toLong() > 512L * sample || bounds.outHeight.toLong() > 512L * sample) {
+    while (bounds.outWidth.toLong() > limit * sample || bounds.outHeight.toLong() > limit * sample) {
         sample *= 2
     }
     val options = BitmapFactory.Options().apply { inSampleSize = sample }
@@ -2198,7 +2274,7 @@ private fun SubscriptionRow(
                 ) {
                     if (logo != null) {
                         Image(
-                            bitmap = logo,
+                            bitmap = logo.bitmap,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
@@ -2539,6 +2615,10 @@ private fun ServerGroupRow(
     onSelect: (String) -> Unit,
     onPingServer: (String) -> Unit,
     onDelete: (ProfileEntity) -> Unit,
+    selectionChecked: Boolean?,
+    selectionEnabled: Boolean,
+    onToggleSelection: (Boolean) -> Unit,
+    onStartSelection: (() -> Unit)?,
     onTogglePinned: (String, Boolean) -> Unit,
     onToggleConcealed: (String, Boolean) -> Unit,
     menuHost: String?,
@@ -2569,7 +2649,10 @@ private fun ServerGroupRow(
     if (menuHost == profile.id) hosted = true
     ServerRow(
         profile = profile,
-        selected = profile.id == selectedId,
+        selected = selectionChecked == null && profile.id == selectedId,
+        selectionChecked = selectionChecked,
+        selectionEnabled = selectionEnabled,
+        onToggleSelection = onToggleSelection,
         flagStyle = flagStyle,
         tunnelUp = tunnelUp,
         // A concealed row, called back by the chip, stands where it always
@@ -2600,6 +2683,7 @@ private fun ServerGroupRow(
             copyEnabled = profile.sourceLink != null,
             onCopy = { profile.sourceLink?.let(onCopyText) },
             onDelete = { onDelete(profile) },
+            onStartSelection = onStartSelection,
             pinned = profile.pinned,
             onTogglePinned = { onTogglePinned(profile.id, it) },
             // Every server row hides — the whole list is the user's own
@@ -2711,6 +2795,9 @@ private fun PingInlineBadge(
 private fun ServerRow(
     profile: ProfileEntity,
     selected: Boolean,
+    selectionChecked: Boolean?,
+    selectionEnabled: Boolean,
+    onToggleSelection: (Boolean) -> Unit,
     flagStyle: FlagStyle,
     tunnelUp: Boolean,
     onSelect: () -> Unit,
@@ -2771,7 +2858,7 @@ private fun ServerRow(
     // always, the reveal mode's own uniform: half-light and the slashed eye at the
     // end saying what the chip called back.
     val dim by animateFloatAsState(
-        targetValue = if (dimmed || profile.concealed) 0.45f else 1f,
+        targetValue = if (dimmed || (profile.concealed && selectionChecked == null)) 0.45f else 1f,
         animationSpec = motion.defaultEffectsSpec(),
         label = "server row dim",
     )
@@ -2821,6 +2908,31 @@ private fun ServerRow(
 
     val canPing = !profile.concealed
     val pingLabel = stringResource(R.string.server_ping_action)
+    val rowAction = if (selectionChecked != null) {
+        Modifier.toggleable(
+            value = selectionChecked,
+            enabled = selectionEnabled,
+            role = Role.Checkbox,
+            onValueChange = { checked -> poke(); onToggleSelection(checked) },
+        )
+    } else {
+        Modifier
+            .controllerContextMenu(onMenuOpen)
+            .then(if (canPing) Modifier.semantics {
+                customActions = listOf(CustomAccessibilityAction(pingLabel) { onPing(); true })
+            } else Modifier)
+            .combinedClickable(
+                role = Role.Button,
+                onClick = {
+                    if (!selected) poke()
+                    onSelect()
+                },
+                onLongClick = {
+                    poke()
+                    onMenuOpen()
+                },
+            )
+    }
 
     // The row's own frame, clipping to nothing: every Surface clips to its shape,
     // and the pin rides the top-right corner half over the edge — so the pin stands
@@ -2847,24 +2959,7 @@ private fun ServerRow(
                     .clip(shape)
                     .focusRing(inset = true, gap = 1.dp)
                     .restoreControllerFocus(menu?.open == true)
-                    .controllerContextMenu { onMenuOpen() }
-                    .then(if (canPing) Modifier.semantics {
-                        customActions = listOf(CustomAccessibilityAction(pingLabel) { onPing(); true })
-                    } else Modifier)
-                    .combinedClickable(
-                        role = Role.Button,
-                        onClick = {
-                            if (!selected) poke()
-                            onSelect()
-                        },
-                        // The long press opens the row's own menu — the pin, the
-                        // link, the delete — for the loose configs, the rows that
-                        // own themselves.
-                        onLongClick = {
-                            poke()
-                            onMenuOpen()
-                        },
-                    )
+                    .then(rowAction)
                     // ListItem's own floor: a two-line row stands at least 72dp tall —
                     // compact mode collapses to a crisp single 50dp row.
                     .heightIn(min = if (compact) 50.dp else 72.dp)
@@ -2882,45 +2977,57 @@ private fun ServerRow(
                     modifier = Modifier.size(if (compact) 34.dp else 40.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CookieBackdrop(
-                        selected = selected,
-                        color = iconContainerColor,
-                        animated = tunnelUp,
-                    )
-                    when {
-                        // The pride flag always rides the tile — the easter egg ignores
-                        // the plain-globe flag style, only the country flags obey it.
-                        pride != null -> PrideFlagIcon(
-                            pride = pride,
-                            twemoji = flagStyle == FlagStyle.TWEMOJI,
+                    if (selectionChecked != true) {
+                        CookieBackdrop(
+                            selected = selected,
+                            color = iconContainerColor,
+                            animated = tunnelUp && selectionChecked == null,
                         )
+                        when {
+                            // The pride flag always rides the tile — the easter egg ignores
+                            // the plain-globe flag style, only the country flags obey it.
+                            pride != null -> PrideFlagIcon(
+                                pride = pride,
+                                twemoji = flagStyle == FlagStyle.TWEMOJI,
+                            )
 
-                        flag != null && flagStyle != FlagStyle.GLOBE -> EmojiFlag(
-                            emoji = flag,
-                            twemoji = flagStyle == FlagStyle.TWEMOJI,
-                        )
+                            flag != null && flagStyle != FlagStyle.GLOBE -> EmojiFlag(
+                                emoji = flag,
+                                twemoji = flagStyle == FlagStyle.TWEMOJI,
+                            )
 
-                        profile.type == ProfileType.BALANCER -> Icon(
-                            painter = painterResource(R.drawable.ic_explore),
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                            tint = iconColor,
-                        )
+                            profile.type == ProfileType.BALANCER -> Icon(
+                                painter = painterResource(R.drawable.ic_explore),
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                                tint = iconColor,
+                            )
 
-                        else -> Icon(
-                            painter = painterResource(R.drawable.ic_public),
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                            tint = iconColor,
-                        )
+                            else -> Icon(
+                                painter = painterResource(R.drawable.ic_public),
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                                tint = iconColor,
+                            )
+                        }
+                        // The name's leading emoji as stickers around the tile, matching the
+                        // flag style — Twemoji or the system's own — with their white outline.
+                        if (stickers.isNotEmpty()) {
+                            EmojiStickers(
+                                emojis = stickers,
+                                twemoji = flagStyle == FlagStyle.TWEMOJI,
+                            )
+                        }
                     }
-                    // The name's leading emoji as stickers around the tile, matching the
-                    // flag style — Twemoji or the system's own — with their white outline.
-                    if (stickers.isNotEmpty()) {
-                        EmojiStickers(
-                            emojis = stickers,
-                            twemoji = flagStyle == FlagStyle.TWEMOJI,
-                        )
+                    if (selectionChecked != null) androidx.compose.animation.AnimatedVisibility(
+                        visible = selectionChecked == true,
+                        enter = fadeIn(motion.fastEffectsSpec()) +
+                            androidx.compose.animation.scaleIn(motion.fastSpatialSpec(), initialScale = 0.72f),
+                        exit = fadeOut(motion.fastEffectsSpec()),
+                    ) {
+                        Box(Modifier.size(40.dp).background(colors.primary, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(painterResource(R.drawable.ic_check), null, tint = colors.onPrimary)
+                        }
                     }
                 }
                 Spacer(Modifier.width(if (compact) 12.dp else 16.dp))
@@ -3009,6 +3116,7 @@ private fun ServerRow(
                         modifier = Modifier.size(20.dp),
                     )
                 }
+
             }
         }
         // The row's own asks, standing over the row itself: the popup anchors to the
@@ -3025,6 +3133,7 @@ private fun ServerRow(
                 copyEnabled = rowMenu.copyEnabled,
                 onCopy = rowMenu.onCopy,
                 onDelete = rowMenu.onDelete,
+                onStartSelection = rowMenu.onStartSelection,
                 pinned = rowMenu.pinned,
                 onTogglePinned = rowMenu.onTogglePinned,
                 canHide = rowMenu.canHide,
@@ -3120,6 +3229,7 @@ private class RowMenu(
     val onDelete: () -> Unit,
     val pinned: Boolean,
     val onTogglePinned: (Boolean) -> Unit,
+    val onStartSelection: (() -> Unit)? = null,
     val canHide: Boolean = false,
     val concealed: Boolean = false,
     val onToggleConcealed: (Boolean) -> Unit = {},
@@ -3162,6 +3272,7 @@ private fun CardActionsMenu(
     onDelete: () -> Unit,
     pinned: Boolean,
     onTogglePinned: (Boolean) -> Unit,
+    onStartSelection: (() -> Unit)? = null,
     canHide: Boolean = false,
     concealed: Boolean = false,
     onToggleConcealed: (Boolean) -> Unit = {},
@@ -3354,6 +3465,19 @@ private fun CardActionsMenu(
                             },
                             leadingIcon = {
                                 Icon(painterResource(R.drawable.ic_visibility_off), contentDescription = null)
+                            },
+                        )
+                    }
+                    if (onStartSelection != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.config_select)) },
+                            onClick = {
+                                onClose()
+                                poke()
+                                onStartSelection()
+                            },
+                            leadingIcon = {
+                                Icon(painterResource(R.drawable.ic_check), contentDescription = null)
                             },
                         )
                     }

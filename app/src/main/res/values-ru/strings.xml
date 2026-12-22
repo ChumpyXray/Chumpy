@@ -103,6 +103,13 @@
     <string name="subscription_unlimited">безлимит</string>
     <string name="subscription_updated_at">Обновлена в %1$s</string>
     <string name="subscription_updated_ago">Обновлена %1$s назад</string>
+    <string name="config_select">Выбрать</string>
+    <string name="config_selected">Выбрано: %1$d</string>
+    <string name="config_confirm_many">Удалить выбранные конфиги (%1$d)?</string>
+    <string name="config_select_all">Выбрать все</string>
+    <string name="config_clear_selection">Снять выделение</string>
+    <string name="config_delete_warning">Чтобы вернуть конфиги, потребуется импортировать их заново.</string>
+    <string name="config_disconnect_warning">Активное подключение прервётся. Чтобы вернуть конфиги, потребуется импортировать их заново.</string>
     <string name="config_delete_title">Удалить этот конфиг?</string>
     <string name="subscription_delete_title">Удалить эту подписку?</string>
     <string name="card_menu_pin">Закрепить</string>
@@ -420,8 +427,10 @@
     <string name="error_h2_transport_removed">Устаревший транспорт HTTP/2 (h2) удалён из ядра Xray. Выберите другой сервер.</string>
     <string name="per_app_system_apps">Показывать системные приложения</string>
     <string name="per_app_system_apps_hint">Службы Android и предустановленные приложения</string>
-    <string name="settings_auto_ping">Автоматическая проверка серверов</string>
-    <string name="settings_auto_ping_hint">Проверять пинг при запуске и смене сети</string>
+    <string name="settings_auto_ping">Автопинг</string>
+    <string name="settings_auto_ping_hint">При запуске и обновлении списка проверять новые и недоступные серверы, при смене сети - все</string>
+    <string name="settings_auto_ping_start_only">Только при запуске и обновлении списка</string>
+    <string name="settings_auto_ping_network_only">Только при смене сети</string>
     <string name="settings_hide_duplicate_profiles">Скрывать одинаковые профили</string>
     <string name="settings_hide_duplicate_profiles_hint">Объединять одинаковые подключения и группы автовыбора в списке</string>
     <string name="servers_search_action">Поиск и фильтры</string>

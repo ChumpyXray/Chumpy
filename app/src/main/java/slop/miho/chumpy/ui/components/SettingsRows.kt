@@ -53,6 +53,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import slop.miho.chumpy.R
@@ -305,7 +307,9 @@ internal fun ToggleRow(
             .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
             .onFocusChanged { rowFocused = it.isFocused }
             .controllerContextMenu(onLongClick)
+            .semantics { toggleableState = ToggleableState(checked) }
             .combinedClickable(
+                role = Role.Switch,
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 enabled = enabled,
