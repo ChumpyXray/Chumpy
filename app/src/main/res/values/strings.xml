@@ -420,8 +420,10 @@
     <string name="error_naive_original_core">NaiveProxy is not supported by this Xray core. Choose another server.</string>
     <string name="per_app_system_apps">Show system apps</string>
     <string name="per_app_system_apps_hint">Include Android services and preinstalled apps</string>
-    <string name="settings_auto_ping">Automatic server checks</string>
-    <string name="settings_auto_ping_hint">Check servers on launch and when the network changes</string>
+    <string name="settings_auto_ping">Auto ping on startup</string>
+    <string name="settings_auto_ping_hint">Check new and previously unreachable servers when opening the app or refreshing the list</string>
+    <string name="settings_network_ping">Auto ping on network change</string>
+    <string name="settings_network_ping_hint">Check all servers again when switching networks, for example from Wi-Fi to mobile data</string>
     <string name="settings_hide_duplicate_profiles">Hide duplicate profiles</string>
     <string name="settings_hide_duplicate_profiles_hint">Combine identical connections and auto-selection groups in the list</string>
 </resources>

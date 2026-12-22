@@ -453,7 +453,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val before = connection.value
         ConnectionStore.update(app, transform)
         val after = connection.value
-        if (before.autoPing && !after.autoPing && automaticSweep) cancelServerSweep()
+        if ((sweepTrigger == SweepTrigger.START && before.autoPing && !after.autoPing) ||
+            (sweepTrigger == SweepTrigger.NETWORK && before.pingOnNetworkChange && !after.pingOnNetworkChange)
+        ) cancelServerSweep()
         if (!before.autoPing && after.autoPing) automaticallyCheckedProfiles.clear()
         // A routing change rewrites the running config; the tunnel reloads in place.
         if (before.routingMode != after.routingMode &&
@@ -474,7 +476,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val connectGeneration = java.util.concurrent.atomic.AtomicInteger()
     private val configurationMutex = Mutex()
     private var sweepJob: Job? = null
-    private var automaticSweep = false
+    private enum class SweepTrigger { MANUAL, START, NETWORK }
+    private var sweepTrigger = SweepTrigger.MANUAL
     private var sweepGeneration = 0L
     private val automaticallyCheckedProfiles = mutableSetOf<String>()
 
@@ -683,7 +686,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 ?: visible.firstOrNull()?.id)
                     }
                     if (selection.autoPing && visible.any { it.needsAutomaticPing() }) {
-                        startServerSweep(true)
+                        startServerSweep(SweepTrigger.START)
                     }
                 }
         }
@@ -1129,7 +1132,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pingNetworkLost = network == null
                 cancelServerSweep()
                 individualPings.values.toList().forEach { it.cancel() }
-                if (!pingNetworkLost && connection.value.autoPing) startServerSweep(automatic = false, automaticRequest = true)
+                if (!pingNetworkLost) startServerSweep(SweepTrigger.NETWORK)
             }
         }
     }
@@ -1140,7 +1143,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * every profile's chip answers with its own number — or a dash, when the server is
      * unreachable.
      */
-    fun pingServers() = startServerSweep(automatic = false)
+    fun pingServers() = startServerSweep(SweepTrigger.MANUAL)
 
     private fun cancelServerSweep() {
         sweepGeneration++
@@ -1160,16 +1163,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun ProfileEntity.needsAutomaticPing(): Boolean =
         id !in automaticallyCheckedProfiles && (lastTestAt == null || (testDelayMillis ?: -1L) < 0L)
 
-    private fun startServerSweep(automatic: Boolean, targetProfileId: String? = null, automaticRequest: Boolean = automatic) {
-        if (automaticRequest && !connection.value.autoPing) return
-        if (pingNetworkLost || (automatic && (!connection.value.autoPing || sweepJob?.isActive == true))) return
+    private fun startServerSweep(trigger: SweepTrigger, targetProfileId: String? = null) {
+        if (pingNetworkLost) return
+        val onlyPending = trigger == SweepTrigger.START
+        if (onlyPending && (!connection.value.autoPing || sweepJob?.isActive == true)) return
+        if (trigger == SweepTrigger.NETWORK && !connection.value.pingOnNetworkChange) return
         val targets = _servers.value.profiles.filter {
-            (targetProfileId == null || it.id == targetProfileId) && (!automatic || it.needsAutomaticPing())
+            (targetProfileId == null || it.id == targetProfileId) && (!onlyPending || it.needsAutomaticPing())
         }
         if (targets.isEmpty()) return
         val subscriptionId = targets.first().subscriptionId
         if (subscriptionId != selectedSubscriptionId.value?.takeUnless { it == STANDALONE_SUBSCRIPTION_ID }) return
-        automaticSweep = automaticRequest
+        sweepTrigger = trigger
         val generation = ++sweepGeneration
         sweepJob?.cancel()
         // A new sweep takes over whatever the old one was asking: the old target's
@@ -1208,7 +1213,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     REGULAR_PING_CONCURRENCY
                 }
                 val queue = withContext(Dispatchers.Default) { serverProbeQueue(profiles) }
-                Log.i("Chumpy/Ping", "Sweep $generation started: automatic=$automatic, targets=${targets.size}, probes=${queue.size}, parallelism=$parallelism")
+                Log.i("Chumpy/Ping", "Sweep $generation started: trigger=$trigger, targets=${targets.size}, probes=${queue.size}, parallelism=$parallelism")
                 val largeList = parallelism > REGULAR_PING_CONCURRENCY
                 val retryTimeout = targetProfileId != null || queue.size <= REGULAR_PING_CONCURRENCY
                 coroutineScope {
@@ -1282,7 +1287,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // Pick up new rows and interrupted automatic probes. A failed sweep
                     // must not recursively restart itself if the database is unavailable.
                     if (completed && currentCoroutineContext().isActive) {
-                        startServerSweep(automatic = true)
+                        startServerSweep(SweepTrigger.START)
                     }
                 }
             }
@@ -1309,7 +1314,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val profile = _servers.value.profiles.firstOrNull { it.id == id } ?: return
         if (pingNetworkLost) return
         if (profile.type == ProfileType.BALANCER) {
-            startServerSweep(automatic = false, targetProfileId = id)
+            startServerSweep(SweepTrigger.MANUAL, targetProfileId = id)
             return
         }
         individualPings[id]?.cancel()

@@ -67,6 +67,7 @@ data class ConnectionSettings(
     /** The URL real delay measurements fetch through the tested outbound. */
     val delayTestUrl: String = XrayConfigBuilder.DEFAULT_TEST_URL,
     val autoPing: Boolean = false,
+    val pingOnNetworkChange: Boolean = false,
     val hideDuplicateProfiles: Boolean = false,
     /** Packages the tunnel leaves alone — the per-app bypass list, v2rayNG's arrangement. */
     val bypassedApps: Set<String> = emptySet(),
@@ -111,6 +112,7 @@ data class ConnectionSettings(
 object ConnectionStore {
     private const val PREFS = "connection_settings"
     private const val KEY_PING_START = "ping_on_start"
+    private const val KEY_PING_NETWORK = "ping_on_network_change"
 
     // Older versions wrote true even when the user never touched the switch.
     // Require a fresh opt-in on phones, retaining the previous behaviour on TV.
@@ -161,6 +163,7 @@ object ConnectionStore {
                 (0 until apps.length()).map { apps.getString(it) }.toSet()
             } ?: emptySet(),
             autoPing = json.optBoolean(KEY_PING_START, legacyPing(context, json.optBoolean("auto_ping", true))),
+            pingOnNetworkChange = json.optBoolean(KEY_PING_NETWORK, legacyPing(context, json.optBoolean("auto_ping", true))),
             hideDuplicateProfiles = json.optBoolean("hide_duplicate_profiles", false),
             perAppEnabled = json.optBoolean(KEY_PER_APP, true),
             perAppOnly = json.optBoolean(KEY_PER_APP_ONLY, false),
@@ -195,6 +198,7 @@ object ConnectionStore {
             .put(KEY_SERVERS_SORT, settings.serversSort.name)
             .put(KEY_TEST_URL, settings.delayTestUrl)
             .put(KEY_PING_START, settings.autoPing)
+            .put(KEY_PING_NETWORK, settings.pingOnNetworkChange)
             .put("hide_duplicate_profiles", settings.hideDuplicateProfiles)
             .put(KEY_BYPASS_APPS, JSONArray(settings.bypassedApps.sorted()))
             .put(KEY_PER_APP, settings.perAppEnabled)
@@ -227,6 +231,7 @@ object ConnectionStore {
                 ?: XrayConfigBuilder.DEFAULT_TEST_URL,
             bypassedApps = prefs.getStringSet(KEY_BYPASS_APPS, null)?.toSet() ?: emptySet(),
             autoPing = prefs.getBoolean(KEY_PING_START, legacyPing(context, prefs.getBoolean("auto_ping", true))),
+            pingOnNetworkChange = prefs.getBoolean(KEY_PING_NETWORK, legacyPing(context, prefs.getBoolean("auto_ping", true))),
             hideDuplicateProfiles = prefs.getBoolean("hide_duplicate_profiles", false),
             perAppEnabled = prefs.getBoolean(KEY_PER_APP, true),
             perAppOnly = prefs.getBoolean(KEY_PER_APP_ONLY, false),
@@ -259,6 +264,7 @@ object ConnectionStore {
             .putString(KEY_SERVERS_SORT, settings.serversSort.name)
             .putString(KEY_TEST_URL, settings.delayTestUrl)
             .putBoolean(KEY_PING_START, settings.autoPing)
+            .putBoolean(KEY_PING_NETWORK, settings.pingOnNetworkChange)
             .putBoolean("hide_duplicate_profiles", settings.hideDuplicateProfiles)
             .putBoolean(KEY_PER_APP, settings.perAppEnabled)
             .putBoolean(KEY_PER_APP_ONLY, settings.perAppOnly)

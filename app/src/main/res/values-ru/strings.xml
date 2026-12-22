@@ -419,8 +419,10 @@
     <string name="error_naive_original_core">Это ядро Xray не поддерживает NaiveProxy. Выберите другой сервер.</string>
     <string name="per_app_system_apps">Показывать системные приложения</string>
     <string name="per_app_system_apps_hint">Службы Android и предустановленные приложения</string>
-    <string name="settings_auto_ping">Автоматическая проверка серверов</string>
-    <string name="settings_auto_ping_hint">Проверять пинг при запуске и смене сети</string>
+    <string name="settings_auto_ping">Автопинг при запуске</string>
+    <string name="settings_auto_ping_hint">Проверять новые и ранее недоступные серверы при открытии приложения и обновлении списка</string>
+    <string name="settings_network_ping">Автопинг при смене сети</string>
+    <string name="settings_network_ping_hint">Заново проверять все серверы при смене сети, например с Wi-Fi на мобильную</string>
     <string name="settings_hide_duplicate_profiles">Скрывать одинаковые профили</string>
     <string name="settings_hide_duplicate_profiles_hint">Объединять одинаковые подключения и группы автовыбора в списке</string>
 </resources>

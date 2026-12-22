@@ -757,6 +757,20 @@ fun ConnectionScreen(
                 )
             },
         )
+        SettingsGroup(
+            {
+                ToggleRow(title = stringResource(R.string.settings_auto_ping),
+                    supporting = stringResource(R.string.settings_auto_ping_hint),
+                    icon = R.drawable.ic_speed_normal, checked = connection.autoPing,
+                    onChange = { enabled -> onChangeConnection { it.copy(autoPing = enabled) } })
+            },
+            {
+                ToggleRow(title = stringResource(R.string.settings_network_ping),
+                    supporting = stringResource(R.string.settings_network_ping_hint),
+                    icon = R.drawable.ic_renew, checked = connection.pingOnNetworkChange,
+                    onChange = { enabled -> onChangeConnection { it.copy(pingOnNetworkChange = enabled) } })
+            },
+        )
         // The tunnel's own afterlife, apart from what it carries: whether a fall gets back
         // up on its own. Off (the default), the fall stands and the alert's Reconnect is
         // the way back by the user's own hand; on, the answer is immediate — the climb
@@ -937,12 +951,6 @@ fun ConnectionScreen(
                     supporting = stringResource(R.string.settings_hide_duplicate_profiles_hint),
                     icon = R.drawable.ic_servers, checked = connection.hideDuplicateProfiles,
                     onChange = { enabled -> onChangeConnection { it.copy(hideDuplicateProfiles = enabled) } })
-            },
-            {
-                ToggleRow(title = stringResource(R.string.settings_auto_ping),
-                    supporting = stringResource(R.string.settings_auto_ping_hint),
-                    icon = R.drawable.ic_speed_normal, checked = connection.autoPing,
-                    onChange = { enabled -> onChangeConnection { it.copy(autoPing = enabled) } })
             },
             {
                 TestUrlRow(
