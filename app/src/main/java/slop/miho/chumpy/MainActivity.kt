@@ -231,8 +231,7 @@ class MainActivity : ControllerActivity() {
 
     override fun onStop() {
         super.onStop()
-        // The activity leaving the screen is the app going background: the loops take
-        // their slow stride and the history keeps trickling in behind the scenes.
+        // The service retains traffic counters while the UI is stopped.
         ViewModelProvider(this)[MainViewModel::class.java].setAppInForeground(false)
     }
 }

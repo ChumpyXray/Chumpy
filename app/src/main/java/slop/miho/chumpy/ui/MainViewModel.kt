@@ -21,6 +21,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -487,6 +488,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val pingSemaphore = Semaphore(TunnelClient.MAX_PARALLEL_DELAY_TESTS)
     private val regularPingSemaphore = Semaphore(REGULAR_PING_CONCURRENCY)
 
+
+    private val appInForeground = MutableStateFlow(false)
 
     init {
         // The app filter lives outside the config — it rides the TUN interface itself —
@@ -1394,6 +1397,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pingJob = viewModelScope.launch(Dispatchers.IO) {
             kotlinx.coroutines.delay(STATS_START_DELAY_MILLIS)
             while (isActive && tunnelStatus.value.state == TunnelState.UP) {
+                appInForeground.first { it }
                 val now = System.currentTimeMillis()
                 val delay = tunnelClient.measureLiveDelay(connection.value.delayTestUrl)
                 currentCoroutineContext().ensureActive()
@@ -1401,28 +1405,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _home.update { it.copy(pingMillis = delay?.takeIf { value -> value >= 0 }) }
                     recordProbe(now, lost = delay == null || delay < 0)
                 }
-                pacedDelay(
-                    if (appInForeground) PING_INTERVAL_MILLIS else BACKGROUND_PROBE_MILLIS,
-                )
+                withTimeoutOrNull(PING_INTERVAL_MILLIS) { appInForeground.first { !it } }
             }
         }
     }
 
-    /**
-     * Whether the app's UI is on screen, told by the activity's start/stop. The stats loops
-     * sample once a second in the foreground and take a background stride (30 s) once the
-     * app leaves it — the history stays warm behind the scenes, so returning doesn't find
-     * a cold graph that has to re-fill from nothing.
-     */
-    @Volatile private var appInForeground = true
-
-    /** Set from MainActivity.onStart/onStop; see [appInForeground]. */
     fun setAppInForeground(value: Boolean) {
-        appInForeground = value
+        appInForeground.value = value
     }
 
     /**
-     * The stats graphs' feeds run only while the tunnel is up: the traffic counters are
+     * While the UI is visible and the tunnel is up, the traffic counters are
      * sampled every second (a local binder call, no network) and the tunnel is probed
      * every fifteen (the same live-delay measurement Home's chip uses). Both start with
      * the tunnel, so the history has already filled by the time the screen is opened.
@@ -1489,6 +1482,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 kotlinx.coroutines.delay(STATS_START_DELAY_MILLIS)
                 while (isActive && tunnelStatus.value.state == TunnelState.UP) {
+                    appInForeground.first { it }
                     val traffic = tunnelClient.trafficBytes()
                     val now = System.currentTimeMillis()
                     if (traffic != null) {
@@ -1532,9 +1526,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     if (traffic != null) lastAtMillis = now
-                    pacedDelay(
-                        if (appInForeground) TRAFFIC_SAMPLE_MILLIS else BACKGROUND_SAMPLE_MILLIS,
-                    )
+                    withTimeoutOrNull(TRAFFIC_SAMPLE_MILLIS) { appInForeground.first { !it } }
                 }
             } finally {
                 refreshDailyTraffic()
@@ -1577,21 +1569,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Sleeps [totalMillis] in one-second slices instead of one unbroken delay: a return to
-     * the foreground cuts the remaining wait down to a second, so the graphs pick their
-     * live pace back up almost immediately instead of finishing a whole background stride.
-     */
-    private suspend fun pacedDelay(totalMillis: Long) {
-        var remaining = totalMillis
-        val startedInForeground = appInForeground
-        while (remaining > 0 && currentCoroutineContext().isActive) {
-            kotlinx.coroutines.delay(minOf(1_000L, remaining))
-            remaining -= 1_000L
-            if (!startedInForeground && appInForeground) return
-        }
-    }
-
-    /**
      * The stats screen's live history, kept in memory only. The week is seeded from disk;
      * the graphs themselves start empty.
      */
@@ -1614,11 +1591,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         /** How long the loops wait after the tunnel comes up before collecting anything. */
         const val STATS_START_DELAY_MILLIS = 3_000L
-
-        /** The loops' background stride: the app gone from screen, the history keeps
-         *  trickling in — rare enough to be cheap, often enough to stay warm. */
-        const val BACKGROUND_SAMPLE_MILLIS = 30_000L
-        const val BACKGROUND_PROBE_MILLIS = 30_000L
 
         /** The warning window and threshold: failed probes over the last two minutes above
          *  10% trip the red chips on the stats screen and home. */
