@@ -92,6 +92,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
@@ -1074,12 +1075,27 @@ private fun DatabaseTile(
     ) {
         Box(contentAlignment = Alignment.Center) {
             val logo = logoPath?.let { rememberLogo(it, logoVersion) }
+            val animation = if (logo?.gif == true && slop.miho.chumpy.ui.wallpapers.LocalPageOnStage.current) {
+                slop.miho.chumpy.ui.wallpapers.rememberAnimatedGif(File(requireNotNull(logoPath)), logoVersion, 144)
+            } else null
             if (logo != null) {
                 Image(
-                    bitmap = logo,
+                    bitmap = logo.bitmap,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).drawWithContent {
+                        if (animation == null) drawContent() else {
+                            val scale = maxOf(size.width / logo.bitmap.width, size.height / logo.bitmap.height)
+                            val width = (logo.bitmap.width * scale).roundToInt()
+                            val height = (logo.bitmap.height * scale).roundToInt()
+                            with(animation) {
+                                drawFrame(
+                                    androidx.compose.ui.unit.IntOffset((size.width.toInt() - width) / 2, (size.height.toInt() - height) / 2),
+                                    androidx.compose.ui.unit.IntSize(width, height), 0f,
+                                )
+                            }
+                        }
+                    },
                 )
             } else {
                 Icon(
@@ -1092,13 +1108,16 @@ private fun DatabaseTile(
     }
 }
 
+// Cache only a still frame. The animated decoder belongs to the visible header.
+private data class LogoPreview(val bitmap: ImageBitmap, val gif: Boolean)
+
 // A refresh replaces the image at the same path. Reset the remembered bitmap even
 // when Compose reuses this tile for another subscription or another refresh.
 @Composable
-private fun rememberLogo(path: String, version: Long): ImageBitmap? {
+private fun rememberLogo(path: String, version: Long): LogoPreview? {
     val stamp = "$path@$version"
     return androidx.compose.runtime.key(stamp) {
-        produceState<ImageBitmap?>(initialValue = Logos[stamp]) {
+        produceState<LogoPreview?>(initialValue = Logos[stamp]) {
             if (value == null) value = withContext(Dispatchers.IO) {
                 decodeLogoBytes(path)?.also { Logos[stamp] = it }
             }
@@ -1112,32 +1131,33 @@ private fun rememberLogo(path: String, version: Long): ImageBitmap? {
  * with room for a stamp or two of churn.
  */
 private val Logos = java.util.Collections.synchronizedMap(
-    object : LinkedHashMap<String, ImageBitmap>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>): Boolean = size > 32
+    object : LinkedHashMap<String, LogoPreview>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LogoPreview>): Boolean = size > 32
     },
 )
 
-private fun decodeLogoBytes(path: String): ImageBitmap? = try {
+private fun decodeLogoBytes(path: String): LogoPreview? = try {
     val bytes = File(path).readBytes()
     when {
         bytes.size < 8 -> null
         // PNG's own signature.
         bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
             bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte() ->
-            decodePngLogo(bytes)
-        // Everything angle-bracketed is SVG here; the refresh already vetted the body.
-        else -> decodeSvgLogo(bytes)
+            decodeRasterLogo(bytes)?.let { LogoPreview(it, false) }
+        String(bytes, 0, 6, Charsets.US_ASCII) in setOf("GIF87a", "GIF89a") ->
+            decodeRasterLogo(bytes, 144)?.let { LogoPreview(it, true) }
+        else -> decodeSvgLogo(bytes)?.let { LogoPreview(it, false) }
     }
 } catch (_: Exception) {
     null
 }
 
-private fun decodePngLogo(bytes: ByteArray): ImageBitmap? {
+private fun decodeRasterLogo(bytes: ByteArray, limit: Long = 512L): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sample = 1
-    while (bounds.outWidth.toLong() > 512L * sample || bounds.outHeight.toLong() > 512L * sample) {
+    while (bounds.outWidth.toLong() > limit * sample || bounds.outHeight.toLong() > limit * sample) {
         sample *= 2
     }
     val options = BitmapFactory.Options().apply { inSampleSize = sample }
@@ -1942,7 +1962,7 @@ private fun SubscriptionRow(
                 ) {
                     if (logo != null) {
                         Image(
-                            bitmap = logo,
+                            bitmap = logo.bitmap,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),

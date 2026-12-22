@@ -415,7 +415,7 @@ class SubscriptionRepository(
     /**
      * Brings the card's avatar in line with the panel's `profile-logo` header, called on
      * every refresh. A missing, empty or non-URL header clears the logo — the default
-     * tile — as does a body that is neither PNG nor SVG. A download that merely fails
+     * tile — as does a body that is not PNG, GIF or SVG. A download that merely fails
      * (the network's fault, not the panel's) keeps the last good one.
      * Returns the path the row should carry, or null for the default tile.
      */
@@ -450,6 +450,13 @@ class SubscriptionRepository(
         val png = bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
             bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
         if (png) return true
+        if (bytes.size >= 13 && bytes[0] == 'G'.code.toByte()) {
+            val signature = String(bytes, 0, 6, Charsets.US_ASCII)
+            if (signature == "GIF87a" || signature == "GIF89a") {
+                fun dimension(i: Int) = (bytes[i].toInt() and 255) or ((bytes[i + 1].toInt() and 255) shl 8)
+                return dimension(6) in 1..1024 && dimension(8) in 1..1024
+            }
+        }
         val head = String(bytes, 0, minOf(256, bytes.size), Charsets.UTF_8).trimStart()
         return head.startsWith("<")
     }
