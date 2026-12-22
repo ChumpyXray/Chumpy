@@ -15,7 +15,7 @@ internal class LatencyProbeService : Service() {
         TunnelClient.MAX_PARALLEL_DELAY_TESTS,
         20L,
         TimeUnit.SECONDS,
-        LinkedBlockingQueue(),
+        LinkedBlockingQueue(TunnelClient.MAX_PARALLEL_DELAY_TESTS),
     ) { Thread(it, "latency-probe") }.apply { allowCoreThreadTimeOut(true) }
 
     private val binder = object : ILatencyProbe.Stub() {
