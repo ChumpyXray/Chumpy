@@ -135,12 +135,15 @@ object ConnectionStore {
 
     @Synchronized
     fun update(context: Context, transform: (ConnectionSettings) -> ConnectionSettings) {
-        val updated = transform(settings(context).value)
+        val old = settings(context).value
+        val updated = transform(old)
         write(context, updated)
         state.value = updated
-        // The launcher orb shows the selection and its pins; a write here is its
-        // repaint telling.
-        slop.miho.chumpy.widget.OrbWidget.tell(context)
+        if (old.selectedProfileId != updated.selectedProfileId ||
+            old.selectedSubscriptionId != updated.selectedSubscriptionId ||
+            old.serversSort != updated.serversSort) {
+            slop.miho.chumpy.widget.OrbWidget.tell(context)
+        }
     }
 
     /**
