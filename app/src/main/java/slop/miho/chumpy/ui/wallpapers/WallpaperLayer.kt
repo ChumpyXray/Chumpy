@@ -590,8 +590,8 @@ fun HomeGlassBackdrop(
     baseColor: Color,
     plainAlpha: Float,
     glassTintAlpha: Float,
-    progress: () -> Float = LocalHomeGlassProgress.current,
     modifier: Modifier = Modifier,
+    progress: () -> Float = LocalHomeGlassProgress.current,
 ) {
     val backdrop = LocalWallpaperLayer.current
     val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdrop != null
