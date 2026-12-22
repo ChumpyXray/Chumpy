@@ -8,11 +8,9 @@ import android.content.ServiceConnection
 import android.os.IBinder
 import android.os.RemoteException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -155,9 +153,9 @@ class TunnelClient(context: Context) {
             binder.linkToDeath(deathRecipient, 0)
             try {
                 remote.measureDelay(configJson, testUrl, callback)
-                // The probe service normally replies within 53 seconds (binding + measurement).
-                // Retain the permit for native work, but recover if its callback is lost.
-                withContext(NonCancellable) { withTimeoutOrNull(60_000L) { result.await() } }
+                // Cancellation releases the caller's slot. Native work stays bounded by
+                // LatencyProbeService's executor and late replies only reach this deferred.
+                withTimeoutOrNull(60_000L) { result.await() }
             } finally {
                 binder.unlinkToDeath(deathRecipient, 0)
             }
