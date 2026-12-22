@@ -103,7 +103,6 @@
     <string name="subscription_unlimited">безлимит</string>
     <string name="subscription_updated_at">Обновлена в %1$s</string>
     <string name="subscription_updated_ago">Обновлена %1$s назад</string>
-    <string name="config_actions">Действия</string>
     <string name="config_select">Выбрать</string>
     <string name="config_selected">Выбрано: %1$d</string>
     <string name="config_confirm_many">Удалить выбранные конфиги (%1$d)?</string>

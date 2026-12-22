@@ -207,6 +207,7 @@ fun ServersScreen(
     onUpdate: () -> Unit,
     onPing: () -> Unit,
     onPingServer: (String) -> Unit,
+    onPingSelected: (Set<String>) -> Unit,
     onSelectSubscription: (String) -> Unit,
     onAddSubscription: (url: String, name: String?, onDone: (String?) -> Unit) -> Unit,
     onDeleteSubscription: (String) -> Unit,
@@ -398,16 +399,12 @@ fun ServersScreen(
         Column(Modifier.fillMaxSize()) {
             if (selecting) {
                 Box(Modifier.screenPadding().padding(top = topContentPadding)) {
-                    val single = selectedIds.singleOrNull()?.let { id -> rows.firstOrNull { it.id == id } }
+                    val pingable = remember(state.profiles, selectedIds) {
+                        state.profiles.mapNotNullTo(linkedSetOf()) { it.id.takeIf(selectedIds::contains) }
+                    }
                     ManualSelectionBar(
-                        single = single,
-                        onPing = { closeSelection(); onPingServer(it.id) },
-                        onPin = { closeSelection(); onTogglePinned(it.id, !it.pinned) },
-                        onHide = { closeSelection(); onToggleConcealed(it.id, !it.concealed) },
-                        onCopy = { profile ->
-                            profile.sourceLink?.let { clipboard.setText(AnnotatedString(it)) }
-                            closeSelection()
-                        },
+                        canPing = pingable.isNotEmpty(),
+                        onPing = { closeSelection(); onPingSelected(pingable) },
                         count = selectedIds.size,
                         allSelected = selectedIds.size == selectableIds.size,
                         confirming = confirmingSelection,
@@ -2413,7 +2410,6 @@ private fun ServerGroupRow(
         // The long press's own door — always open, unlike the menu it opens: the
         // plumbing above is born on first use, so the press can't ride on it.
         onMenuOpen = { onMenuHostChange(profile.id) },
-        onLongPress = onStartSelection ?: { onMenuHostChange(profile.id) },
         onPing = { onPingServer(profile.id) },
         // Every config row carries the menu, but not every one the same
         // menu: the loose configs own themselves — the pin, the hide and
@@ -2502,7 +2498,6 @@ private fun ServerRow(
     onSelect: () -> Unit,
     // The long press's own door — always open, unlike the menu it opens: the menu's
     // plumbing is born on first use (see ServerGroupRow), so the press can't ride on it.
-    onLongPress: () -> Unit,
     onMenuOpen: () -> Unit,
     onPing: () -> Unit,
     menu: RowMenu?,
@@ -2630,7 +2625,7 @@ private fun ServerRow(
                 },
                 onLongClick = {
                     poke()
-                    onLongPress()
+                    onMenuOpen()
                 },
             )
     }
@@ -2978,7 +2973,7 @@ private class RowMenu(
  * face only.
  */
 @Composable
-internal fun CardActionsMenu(
+private fun CardActionsMenu(
     expanded: Boolean,
     onClose: () -> Unit,
     askingDelete: Boolean,

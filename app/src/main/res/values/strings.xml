@@ -73,7 +73,6 @@
     <string name="subscription_unlimited">unlimited</string>
     <string name="subscription_updated_at">Updated at %1$s</string>
     <string name="subscription_updated_ago">Updated %1$s ago</string>
-    <string name="config_actions">Actions</string>
     <string name="config_select">Select</string>
     <string name="config_selected">Selected: %1$d</string>
     <string name="config_confirm_many">Delete selected configs (%1$d)?</string>
