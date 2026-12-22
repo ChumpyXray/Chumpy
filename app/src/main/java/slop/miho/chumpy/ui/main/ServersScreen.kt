@@ -70,7 +70,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -399,7 +398,16 @@ fun ServersScreen(
         Column(Modifier.fillMaxSize()) {
             if (selecting) {
                 Box(Modifier.screenPadding().padding(top = topContentPadding)) {
+                    val single = selectedIds.singleOrNull()?.let { id -> rows.firstOrNull { it.id == id } }
                     ManualSelectionBar(
+                        single = single,
+                        onPing = { closeSelection(); onPingServer(it.id) },
+                        onPin = { closeSelection(); onTogglePinned(it.id, !it.pinned) },
+                        onHide = { closeSelection(); onToggleConcealed(it.id, !it.concealed) },
+                        onCopy = { profile ->
+                            profile.sourceLink?.let { clipboard.setText(AnnotatedString(it)) }
+                            closeSelection()
+                        },
                         count = selectedIds.size,
                         allSelected = selectedIds.size == selectableIds.size,
                         confirming = confirmingSelection,
@@ -2388,7 +2396,7 @@ private fun ServerGroupRow(
     if (menuHost == profile.id) hosted = true
     ServerRow(
         profile = profile,
-        selected = selectionChecked ?: (profile.id == selectedId),
+        selected = selectionChecked == null && profile.id == selectedId,
         selectionChecked = selectionChecked,
         selectionEnabled = selectionEnabled,
         onToggleSelection = onToggleSelection,
@@ -2405,6 +2413,7 @@ private fun ServerGroupRow(
         // The long press's own door — always open, unlike the menu it opens: the
         // plumbing above is born on first use, so the press can't ride on it.
         onMenuOpen = { onMenuHostChange(profile.id) },
+        onLongPress = onStartSelection ?: { onMenuHostChange(profile.id) },
         onPing = { onPingServer(profile.id) },
         // Every config row carries the menu, but not every one the same
         // menu: the loose configs own themselves — the pin, the hide and
@@ -2493,6 +2502,7 @@ private fun ServerRow(
     onSelect: () -> Unit,
     // The long press's own door — always open, unlike the menu it opens: the menu's
     // plumbing is born on first use (see ServerGroupRow), so the press can't ride on it.
+    onLongPress: () -> Unit,
     onMenuOpen: () -> Unit,
     onPing: () -> Unit,
     menu: RowMenu?,
@@ -2620,7 +2630,7 @@ private fun ServerRow(
                 },
                 onLongClick = {
                     poke()
-                    onMenuOpen()
+                    onLongPress()
                 },
             )
     }
@@ -2669,45 +2679,57 @@ private fun ServerRow(
                     modifier = Modifier.size(40.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CookieBackdrop(
-                        selected = selected,
-                        color = iconContainerColor,
-                        animated = tunnelUp && selectionChecked == null,
-                    )
-                    when {
-                        // The pride flag always rides the tile — the easter egg ignores
-                        // the plain-globe flag style, only the country flags obey it.
-                        pride != null -> PrideFlagIcon(
-                            pride = pride,
-                            twemoji = flagStyle == FlagStyle.TWEMOJI,
+                    if (selectionChecked != true) {
+                        CookieBackdrop(
+                            selected = selected,
+                            color = iconContainerColor,
+                            animated = tunnelUp && selectionChecked == null,
                         )
+                        when {
+                            // The pride flag always rides the tile — the easter egg ignores
+                            // the plain-globe flag style, only the country flags obey it.
+                            pride != null -> PrideFlagIcon(
+                                pride = pride,
+                                twemoji = flagStyle == FlagStyle.TWEMOJI,
+                            )
 
-                        flag != null && flagStyle != FlagStyle.GLOBE -> EmojiFlag(
-                            emoji = flag,
-                            twemoji = flagStyle == FlagStyle.TWEMOJI,
-                        )
+                            flag != null && flagStyle != FlagStyle.GLOBE -> EmojiFlag(
+                                emoji = flag,
+                                twemoji = flagStyle == FlagStyle.TWEMOJI,
+                            )
 
-                        profile.type == ProfileType.BALANCER -> Icon(
-                            painter = painterResource(R.drawable.ic_explore),
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                            tint = iconColor,
-                        )
+                            profile.type == ProfileType.BALANCER -> Icon(
+                                painter = painterResource(R.drawable.ic_explore),
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                                tint = iconColor,
+                            )
 
-                        else -> Icon(
-                            painter = painterResource(R.drawable.ic_public),
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                            tint = iconColor,
-                        )
+                            else -> Icon(
+                                painter = painterResource(R.drawable.ic_public),
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                                tint = iconColor,
+                            )
+                        }
+                        // The name's leading emoji as stickers around the tile, matching the
+                        // flag style — Twemoji or the system's own — with their white outline.
+                        if (stickers.isNotEmpty()) {
+                            EmojiStickers(
+                                emojis = stickers,
+                                twemoji = flagStyle == FlagStyle.TWEMOJI,
+                            )
+                        }
                     }
-                    // The name's leading emoji as stickers around the tile, matching the
-                    // flag style — Twemoji or the system's own — with their white outline.
-                    if (stickers.isNotEmpty()) {
-                        EmojiStickers(
-                            emojis = stickers,
-                            twemoji = flagStyle == FlagStyle.TWEMOJI,
-                        )
+                    if (selectionChecked != null) androidx.compose.animation.AnimatedVisibility(
+                        visible = selectionChecked == true,
+                        enter = fadeIn(motion.fastEffectsSpec()) +
+                            androidx.compose.animation.scaleIn(motion.fastSpatialSpec(), initialScale = 0.72f),
+                        exit = fadeOut(motion.fastEffectsSpec()),
+                    ) {
+                        Box(Modifier.size(40.dp).background(colors.primary, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(painterResource(R.drawable.ic_check), null, tint = colors.onPrimary)
+                        }
                     }
                 }
                 Spacer(Modifier.width(16.dp))
@@ -2813,10 +2835,7 @@ private fun ServerRow(
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                if (selectionChecked != null) {
-                    Spacer(Modifier.width(8.dp))
-                    Checkbox(checked = selectionChecked, onCheckedChange = null, enabled = selectionEnabled)
-                }
+
             }
         }
         // The row's own asks, standing over the row itself: the popup anchors to the
@@ -2959,7 +2978,7 @@ private class RowMenu(
  * face only.
  */
 @Composable
-private fun CardActionsMenu(
+internal fun CardActionsMenu(
     expanded: Boolean,
     onClose: () -> Unit,
     askingDelete: Boolean,
