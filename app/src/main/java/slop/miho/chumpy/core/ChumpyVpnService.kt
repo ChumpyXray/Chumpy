@@ -127,6 +127,7 @@ class ChumpyVpnService : VpnService() {
         private const val PENDING_RESTART_TTL_MILLIS = 30_000L
 
         const val ACTION_CONNECT = "slop.miho.chumpy.core.CONNECT"
+        private const val ACTION_RECYCLE_RESTART = "slop.miho.chumpy.core.RECYCLE_RESTART"
         private const val ACTION_RESTORE_NOTIFICATION = "slop.miho.chumpy.core.RESTORE_NOTIFICATION"
         const val ACTION_DISCONNECT = "slop.miho.chumpy.core.DISCONNECT"
 
@@ -376,10 +377,11 @@ class ChumpyVpnService : VpnService() {
         PendingIntent.getForegroundService(
             this,
             REQUEST_RECYCLE_RESTART,
-            Intent(this, ChumpyVpnService::class.java).setAction(ACTION_CONNECT),
+            Intent(this, ChumpyVpnService::class.java).setAction(ACTION_RECYCLE_RESTART),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
+    @Synchronized
     private fun clearPendingRestart() {
         runCatching { pendingRestartFile().delete() }
         runCatching {
@@ -387,6 +389,7 @@ class ChumpyVpnService : VpnService() {
         }
     }
 
+    @Synchronized
     private fun consumePendingRestart(): Boolean {
         val file = pendingRestartFile()
         val raw = runCatching { AtomicSnapshot.read(file) }.getOrNull()
@@ -395,7 +398,10 @@ class ChumpyVpnService : VpnService() {
         return System.currentTimeMillis() - timestamp in 0..PENDING_RESTART_TTL_MILLIS
     }
 
-    private fun recycleCoreForRestart() {
+    @Synchronized
+    private fun recycleCoreForRestart(command: Int) {
+        // Disconnect may have arrived while waiting for the native loop to stop.
+        if (destroyed || command != commandGeneration.get()) return
         Log.w(TAG, "Core shutdown is wedged during restart; recycling :core process cleanly")
         stopTunnelWatch()
         closeTun()
@@ -646,7 +652,17 @@ class ChumpyVpnService : VpnService() {
         ensureForeground()
         // Always-on restarts from the OS deliver the VpnService interface action, or null.
         val systemVpnStart = intent == null || intent.action == VpnService.SERVICE_INTERFACE
-        val pendingRestart = consumePendingRestart()
+        val recycleStart = intent?.action == ACTION_RECYCLE_RESTART
+        val pendingRestart = (systemVpnStart || recycleStart) && consumePendingRestart()
+        if (recycleStart && !pendingRestart) {
+            // A cancelled or expired alarm must not start a new VPN session.
+            if (XrayCore.currentStatus().state == TunnelState.DOWN) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            return START_STICKY
+        }
         // The flag read off the file, not this process's prefs cache: the UI wrote it,
         // and the cache never saw that write.
         if (systemVpnStart && !pendingRestart && !ConnectionStore.autoReconnectFresh(this)) {
@@ -728,7 +744,7 @@ class ChumpyVpnService : VpnService() {
                 val connection = ConnectionStore.current(this)
                 stopTunnelWatch()
                 if (!XrayCore.stopLoop(forRestart = true) || XrayCore.isTerminating()) {
-                    recycleCoreForRestart()
+                    recycleCoreForRestart(generation)
                     return@execute
                 }
                 closeTun()
@@ -803,7 +819,7 @@ class ChumpyVpnService : VpnService() {
                 val stoppedCleanly = XrayCore.stopLoop(forRestart = reconnectAfter)
                 if (!stoppedCleanly && reconnectAfter && generation == commandGeneration.get()) {
                     recycled = true
-                    recycleCoreForRestart()
+                    recycleCoreForRestart(generation)
                     return@execute
                 }
                 if (keepTun) {
@@ -874,7 +890,7 @@ class ChumpyVpnService : VpnService() {
         if (generation != watchGeneration.get() || !XrayCore.isRunning) return
         try {
             if (!XrayCore.stopLoop(forRestart = true) || XrayCore.isTerminating()) {
-                recycleCoreForRestart()
+                recycleCoreForRestart(command)
                 return
             }
             val config = CoreConfigFile.readConfig(this)
