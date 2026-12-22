@@ -260,14 +260,16 @@ class SubscriptionRepository(
         }.onFailure { logFailure("import", null, it) }
     }
 
-    suspend fun deleteManualProfile(id: String) = withContext(Dispatchers.IO) {
-        // Manual profiles are few; replace-all is the simplest transactional delete.
+    suspend fun deleteManualProfile(id: String) = deleteManualProfiles(setOf(id))
+
+    suspend fun deleteManualProfiles(ids: Set<String>) = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext
         db.withTransaction {
             val old = profiles.bySubscriptionOnce(null)
-            val remaining = old.filter { it.id != id }
+            val remaining = old.filterNot { it.id in ids }
             val referenced = remaining.filter { it.type == ProfileType.BALANCER }
                 .flatMap { it.balancerMemberKeys }.toSet()
-            val retained = old.filter { it.id == id && it.linkKey in referenced }
+            val retained = old.filter { it.id in ids && it.linkKey in referenced }
                 .map { it.copy(hidden = true) }
             profiles.replaceProfiles(null, (remaining + retained).filter { !it.hidden || it.linkKey in referenced })
         }

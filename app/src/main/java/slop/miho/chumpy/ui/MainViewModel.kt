@@ -999,35 +999,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Deletes one loose config — the row's own long press asks for it. The pick clears
-     * with the row if it pointed there; the rest of the group stands.
-     */
-    fun deleteManualProfile(id: String) {
+    fun deleteManualProfiles(ids: Set<String>) {
+        if (ids.isEmpty()) return
         viewModelScope.launch {
             configurationMutex.withLock {
-                invalidateConfiguration(profileId = id)
-                repository.deleteManualProfile(id)
-                if (connection.value.selectedProfileId == id) {
+                val localIds = repository.profilesOf(null).first()
+                    .filter { !it.hidden && it.id in ids }.mapTo(hashSetOf()) { it.id }
+                if (localIds.isEmpty()) return@withLock
+                invalidateConfiguration(profileIds = localIds)
+                repository.deleteManualProfiles(localIds)
+                if (connection.value.selectedProfileId in localIds) {
                     ConnectionStore.update(app) { it.copy(selectedProfileId = null) }
                 }
             }
         }
     }
 
-    private suspend fun invalidateConfiguration(profileId: String? = null, subscriptionId: String? = null) {
+    private suspend fun invalidateConfiguration(profileIds: Set<String> = emptySet(), subscriptionId: String? = null) {
         withContext(Dispatchers.IO) {
             synchronized(CoreConfigFile) {
                 val snapshot = CoreConfigFile.snapshot(app)
-                val selectionMatches = profileId != null && connection.value.selectedProfileId == profileId ||
+                val selectionMatches = connection.value.selectedProfileId in profileIds ||
                     subscriptionId != null && connection.value.selectedSubscriptionId == subscriptionId
                 if (selectionMatches) {
                     connectGeneration.incrementAndGet()
                     connectJob?.cancel()
                 }
                 val matches = snapshot != null && (
-                    profileId != null && (snapshot.profileId == profileId ||
-                        snapshot.profileId == null && connection.value.selectedProfileId == profileId) ||
+                    (snapshot.profileId ?: connection.value.selectedProfileId) in profileIds ||
                     subscriptionId != null && (snapshot.subscriptionId == subscriptionId ||
                         subscriptionId == STANDALONE_SUBSCRIPTION_ID && snapshot.subscriptionId == null ||
                         snapshot.profileId == null && connection.value.selectedSubscriptionId == subscriptionId))

@@ -209,7 +209,7 @@ fun ServersScreen(
     onSelectSubscription: (String) -> Unit,
     onAddSubscription: (url: String, name: String?, onDone: (String?) -> Unit) -> Unit,
     onDeleteSubscription: (String) -> Unit,
-    onDeleteManualProfile: (String) -> Unit,
+    onDeleteManualProfile: (Set<String>) -> Unit,
     onTogglePinned: (String, Boolean) -> Unit,
     onToggleSubscriptionPinned: (String, Boolean) -> Unit,
     onToggleConcealed: (String, Boolean) -> Unit,
@@ -234,6 +234,7 @@ fun ServersScreen(
     // The reveal mode's own flag — the header's chip drives it. Keyed to the selected
     // subscription: switching groups closes the curtain, the next one opens with its
     // own hidden ones out of sight again.
+    var selecting by rememberSaveable(selectedSubscription?.id) { mutableStateOf(false) }
     var revealConcealed by rememberSaveable(selectedSubscription?.id) { mutableStateOf(false) }
 
     // Back closes the fold the way a tap anywhere over the dimmed list does — but the
@@ -447,7 +448,19 @@ fun ServersScreen(
                             }) {
                             // The half-light itself is laid per chip inside: the sort chip
                             // keeps its full paint while its own menu stands.
+                            val manual = selectedSubscription?.id == STANDALONE_SUBSCRIPTION_ID &&
+                                rows.any { it.subscriptionId == null }
+                            if (manual && selecting && pageOnStage) {
+                                ManualSelectionDialog(
+                                    rows = rows.filter { it.subscriptionId == null },
+                                    selectedId = state.selectedProfileId,
+                                    tunnelUp = tunnelUp,
+                                    onDismiss = { selecting = false },
+                                    onDelete = { ids -> selecting = false; onDeleteManualProfile(ids) },
+                                )
+                            }
                             ServersHeader(state = state,
+                                onSelectMany = if (manual && !dropdownOpen) ({ selecting = true }) else null,
                                 expired = selectedSubscription?.let { isExpired(it) } == true,
                                 links = remember(selectedSubscription) {
                                     listOfNotNull(
@@ -540,7 +553,7 @@ fun ServersScreen(
                         tunnelUp = tunnelUp,
                         onSelect = onSelect,
                         onPingServer = onPingServer,
-                        onDelete = { onDeleteManualProfile(it.id) },
+                        onDelete = { onDeleteManualProfile(setOf(it.id)) },
                         onTogglePinned = onTogglePinned,
                         onToggleConcealed = onToggleConcealed,
                         menuHost = menuHost,
@@ -598,6 +611,7 @@ private fun ServersHeader(
     /** Whether the concealed rows currently stand in the list — the reveal mode's own flag. */
     revealed: Boolean,
     onToggleReveal: () -> Unit,
+    onSelectMany: (() -> Unit)?,
     onPing: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -632,6 +646,9 @@ private fun ServersHeader(
         }
         // The subscription's own red badge among the counts: a panel whose calendar
         // has already run out says so at a glance, whatever the list's own health.
+        if (onSelectMany != null) {
+            InfoChip(value = stringResource(R.string.config_select), icon = R.drawable.ic_check, onClick = onSelectMany)
+        }
         if (expired) {
             Box(Modifier.graphicsLayer { this.alpha = alpha }) {
                 InfoChip(

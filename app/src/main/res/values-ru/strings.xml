@@ -103,6 +103,13 @@
     <string name="subscription_unlimited">безлимит</string>
     <string name="subscription_updated_at">Обновлена в %1$s</string>
     <string name="subscription_updated_ago">Обновлена %1$s назад</string>
+    <string name="config_select">Выбрать</string>
+    <string name="config_selected">Выбрано: %1$d</string>
+    <string name="config_confirm_many">Удалить выбранные конфиги (%1$d)?</string>
+    <string name="config_select_all">Выбрать все</string>
+    <string name="config_clear_selection">Снять выделение</string>
+    <string name="config_delete_warning">Чтобы вернуть конфиги, потребуется импортировать их заново.</string>
+    <string name="config_disconnect_warning">Активное подключение прервётся. Чтобы вернуть конфиги, потребуется импортировать их заново.</string>
     <string name="config_delete_title">Удалить этот конфиг?</string>
     <string name="subscription_delete_title">Удалить эту подписку?</string>
     <string name="card_menu_pin">Закрепить</string>
