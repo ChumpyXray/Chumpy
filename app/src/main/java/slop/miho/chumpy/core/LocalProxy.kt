@@ -7,6 +7,7 @@ import slop.miho.chumpy.data.ConnectionStore
 import slop.miho.chumpy.xray.XrayConfigBuilder
 import java.io.File
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 
 internal object LocalProxy {
@@ -21,11 +22,30 @@ internal object LocalProxy {
     fun currentPort(): Int = AtomicSnapshot.read(portFile())?.toIntOrNull()
         ?.takeIf { it in 1024..65535 } ?: XrayConfigBuilder.LOCAL_SOCKS_PORT
 
-    fun prepare(config: String): Pair<String, Int> {
+    private fun isPortFree(port: Int): Boolean =
+        port in 1024..65535 && runCatching {
+            ServerSocket().use { socket ->
+                socket.reuseAddress = true
+                socket.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 1)
+                true
+            }
+        }.getOrDefault(false)
+
+    private fun randomPort(): Int =
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+
+    fun prepare(config: String, preserveCurrentPort: Boolean = false): Pair<String, Int> {
         val settings = ConnectionStore.current(application)
-        val port = if (settings.randomLocalPort) {
-            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
-        } else settings.localProxyPort
+        val existing = if (preserveCurrentPort) {
+            AtomicSnapshot.read(portFile())?.toIntOrNull()
+        } else {
+            null
+        }
+        val port = when {
+            !settings.randomLocalPort -> settings.localProxyPort
+            existing != null && isPortFree(existing) -> existing
+            else -> randomPort()
+        }
         val json = JSONObject(config)
         val inbounds = json.getJSONArray("inbounds")
         var found = false

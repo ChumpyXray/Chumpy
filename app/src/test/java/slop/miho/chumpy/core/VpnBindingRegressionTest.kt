@@ -50,4 +50,13 @@ class VpnBindingRegressionTest {
         } finally { core.unregister(callback); core.publish(TunnelStatus(TunnelState.DOWN)) }
     }
 
+    @Test
+    fun `startDisconnect uses regular service delivery instead of foreground service start`() {
+        val app: Application = org.robolectric.RuntimeEnvironment.getApplication()
+        ChumpyVpnService.startDisconnect(app)
+        val next = org.robolectric.Shadows.shadowOf(app).nextStartedService
+        assertNotNull(next)
+        assertEquals(ChumpyVpnService.ACTION_DISCONNECT, next.action)
+    }
+
 }

@@ -88,16 +88,27 @@ object UpdateCheck {
             .build()
     }
 
+    private var cachedTunnelPort = -1
+    private var cachedTunnelClient: OkHttpClient? = null
+
     /**
      * The client to talk to GitHub with: through the core's loopback SOCKS inbound while
      * the tunnel is up, the app package sitting outside the VPN's routes (the same
      * arrangement the subscription fetcher rides) — so the check works from behind a
      * block, and direct otherwise.
      */
-    private fun clientFor(tunnelUp: Boolean): OkHttpClient = if (!tunnelUp) client
-    else client.newBuilder()
-        .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", LocalProxy.currentPort())))
-        .build()
+    @Synchronized
+    private fun clientFor(tunnelUp: Boolean): OkHttpClient {
+        if (!tunnelUp) return client
+        val port = LocalProxy.currentPort()
+        cachedTunnelClient?.takeIf { cachedTunnelPort == port }?.let { return it }
+        cachedTunnelClient?.connectionPool?.evictAll()
+        cachedTunnelPort = port
+        return client.newBuilder()
+            .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port)))
+            .build()
+            .also { cachedTunnelClient = it }
+    }
 
     /** The device's own ABIs, the system's preference order first — the release's asset picks by it. */
     fun deviceAbis(): List<String> = Build.SUPPORTED_ABIS?.toList() ?: emptyList()
@@ -211,7 +222,10 @@ object UpdateCheck {
             .url(release.apkUrl)
             .apply { if (resumeFrom > 0L) header("Range", "bytes=$resumeFrom-") }
             .build()
-        val call = clientFor(tunnelUp()).newCall(request)
+        val downloadClient = clientFor(tunnelUp()).newBuilder()
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+        val call = downloadClient.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {

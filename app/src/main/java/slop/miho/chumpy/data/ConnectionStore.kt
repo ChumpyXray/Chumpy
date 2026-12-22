@@ -91,6 +91,8 @@ data class ConnectionSettings(
     val bypassLan: Boolean = true,
     val randomLocalPort: Boolean = true,
     val localProxyPort: Int = XrayConfigBuilder.LOCAL_SOCKS_PORT,
+    /** Live download/upload speed in the persistent VPN notification while the screen is on. */
+    val notificationSpeed: Boolean = false,
     /** The user's own routing lists and databases; off, the mode above decides alone. */
     val customRouting: CustomRouting = CustomRouting(),
 ) {
@@ -177,6 +179,7 @@ object ConnectionStore {
             randomLocalPort = json.optBoolean("random_local_port", true),
             localProxyPort = json.optInt("local_proxy_port", XrayConfigBuilder.LOCAL_SOCKS_PORT)
                 .takeIf { it in 1024..65535 } ?: XrayConfigBuilder.LOCAL_SOCKS_PORT,
+            notificationSpeed = json.optBoolean("notification_speed", false),
         )
     }.getOrElse { read(context) }
 
@@ -211,6 +214,7 @@ object ConnectionStore {
             .put(KEY_CUSTOM_ROUTING, customRoutingToJson(settings.customRouting))
             .put("random_local_port", settings.randomLocalPort)
             .put("local_proxy_port", settings.localProxyPort)
+            .put("notification_speed", settings.notificationSpeed)
         AtomicSnapshot.write(snapshot(context), json.toString())
     }
 
@@ -246,6 +250,7 @@ object ConnectionStore {
             randomLocalPort = prefs.getBoolean("random_local_port", true),
             localProxyPort = prefs.getInt("local_proxy_port", XrayConfigBuilder.LOCAL_SOCKS_PORT)
                 .takeIf { it in 1024..65535 } ?: XrayConfigBuilder.LOCAL_SOCKS_PORT,
+            notificationSpeed = prefs.getBoolean("notification_speed", false),
         )
     }
 
@@ -276,6 +281,7 @@ object ConnectionStore {
             .putString(KEY_CUSTOM_ROUTING, customRoutingToJson(settings.customRouting).toString())
             .putBoolean("random_local_port", settings.randomLocalPort)
             .putInt("local_proxy_port", settings.localProxyPort)
+            .putBoolean("notification_speed", settings.notificationSpeed)
             .apply()
     }
 

@@ -161,6 +161,9 @@ object OutboundBuilder {
         // formats) carry an empty network, and the core answers those with "not hysteria
         // transport". The profile type decides, the network field can only agree.
         val network = if (profile.type == ProfileType.HYSTERIA2) "hysteria" else profile.network.ifEmpty { "tcp" }
+        require(network.lowercase() !in setOf("http", "h2")) {
+            "Legacy HTTP/2 (h2) transport was removed from Xray core. Choose another server."
+        }
         var json = buildJsonObject { put("network", network) }
 
         when (profile.security) {
@@ -184,7 +187,10 @@ object OutboundBuilder {
     }
 
     private fun tlsSettings(profile: ProfileEntity): JsonObject = buildJsonObject {
-        if (profile.sni.isNotEmpty()) put("serverName", profile.sni)
+        val effectiveSni = profile.sni.ifEmpty {
+            profile.host.split(',').firstOrNull()?.trim().orEmpty()
+        }
+        if (effectiveSni.isNotEmpty()) put("serverName", effectiveSni)
         if (profile.allowInsecure) put("allowInsecure", true)
         profile.tlsTrustCertificate?.let { certificate ->
             put("disableSystemRoot", true)

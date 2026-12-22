@@ -344,7 +344,7 @@ private fun FontTile(
 @Composable
 private fun DeleteFontDialog(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    AlertDialog(
+    slop.miho.chumpy.ui.wallpapers.WallpaperAlertDialog(
         modifier = Modifier.controllerWindowInput(onDismiss),
         onDismissRequest = onDismiss,
         icon = {

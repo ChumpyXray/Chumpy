@@ -62,7 +62,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -149,6 +154,7 @@ import slop.miho.chumpy.R
 import slop.miho.chumpy.data.DailyTraffic
 import slop.miho.chumpy.data.FlagStyle
 import slop.miho.chumpy.data.ServersSort
+import slop.miho.chumpy.data.SettingsStore
 import slop.miho.chumpy.data.comparator
 import slop.miho.chumpy.db.ProfileEntity
 import slop.miho.chumpy.db.ProfileType
@@ -237,11 +243,38 @@ fun ServersScreen(
     // subscription: switching groups closes the curtain, the next one opens with its
     // own hidden ones out of sight again.
     var revealConcealed by rememberSaveable(selectedSubscription?.id) { mutableStateOf(false) }
+    var searchExpanded by rememberSaveable(selectedSubscription?.id) { mutableStateOf(false) }
+    var searchQuery by rememberSaveable(selectedSubscription?.id) { mutableStateOf("") }
+    var protocolFilter by rememberSaveable(selectedSubscription?.id) { mutableStateOf("") }
+    var aliveOnly by rememberSaveable(selectedSubscription?.id) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val uiSettings = LocalUiSettings.current
+    val hasActiveFilter = searchQuery.isNotBlank() || protocolFilter.isNotEmpty() || aliveOnly
     var selection by rememberSaveable(selectedSubscription?.id) { mutableStateOf<List<String>?>(null) }
     var confirmingSelection by rememberSaveable(selectedSubscription?.id) { mutableStateOf(false) }
-    val rows = remember(state.profiles, state.concealed, revealConcealed, state.sort) {
+    val baseRows = remember(state.profiles, state.concealed, revealConcealed, state.sort) {
         if (revealConcealed) (state.profiles + state.concealed).sortedWith(state.sort.comparator())
         else state.profiles
+    }
+    val rows = remember(baseRows, searchQuery, protocolFilter, aliveOnly, uiSettings.maskAddresses) {
+        val query = searchQuery.trim()
+        if (query.isEmpty() && protocolFilter.isEmpty() && !aliveOnly) {
+            baseRows
+        } else {
+            baseRows.filter { profile ->
+                val matchesProto = when (protocolFilter) {
+                    "VLESS" -> profile.type == ProfileType.VLESS
+                    "HY2" -> profile.type == ProfileType.HYSTERIA2
+                    else -> true
+                }
+                val matchesAlive = !aliveOnly || (profile.testDelayMillis ?: -1L) >= 0L
+                val matchesQuery = query.isEmpty() ||
+                    profile.remarks.contains(query, ignoreCase = true) ||
+                    (!uiSettings.maskAddresses && profile.server.contains(query, ignoreCase = true)) ||
+                    profile.type.name.contains(query, ignoreCase = true)
+                matchesProto && matchesAlive && matchesQuery
+            }
+        }
     }
     val manualConfigs = selectedSubscription?.id == STANDALONE_SUBSCRIPTION_ID
     val selectableIds = remember(rows, manualConfigs) {
@@ -307,6 +340,15 @@ fun ServersScreen(
 
     val pageOnStage = slop.miho.chumpy.ui.wallpapers.LocalPageOnStage.current
     val controller = slop.miho.chumpy.ui.components.LocalInputMode.current == slop.miho.chumpy.ui.components.InputMode.CONTROLLER
+    BackHandler(enabled = pageOnStage && !selecting && !dropdownOpen && (searchExpanded || hasActiveFilter)) {
+        if (hasActiveFilter) {
+            searchQuery = ""
+            protocolFilter = ""
+            aliveOnly = false
+        } else {
+            searchExpanded = false
+        }
+    }
     LaunchedEffect(pageOnStage, selectableIds.isEmpty()) {
         if (!pageOnStage || selectableIds.isEmpty()) closeSelection()
     }
@@ -382,7 +424,7 @@ fun ServersScreen(
     WavyPullToRefreshBox(
         isRefreshing = state.isPinging,
         onRefresh = onPing,
-        enabled = !selecting,
+        enabled = !selecting && state.profiles.isNotEmpty(),
         modifier = modifier.fillMaxSize(),
     ) { pullShift ->
         // Rows travel under the status bar and the floating bar (fading out behind the
@@ -486,7 +528,7 @@ fun ServersScreen(
                             // the dpad may not stop on what the fold has taken off the table. The
                             // entry wall makes it law at the grant itself — a move aimed under
                             // the dim dies at its edge.
-                            Box(Modifier
+                            Column(Modifier
                                 .focusProperties {
                                     val out = menuHost != null || dropdownOpen
                                     canFocus = !out
@@ -513,7 +555,34 @@ fun ServersScreen(
                                     onSortMenuOpenChange = { openMenu(if (it) SORT_MENU_HOST else null) },
                                     onSort = onSortServers,
                                     revealed = revealConcealed,
-                                    onToggleReveal = { revealConcealed = !revealConcealed }, onPing = onPing)
+                                    onToggleReveal = { revealConcealed = !revealConcealed },
+                                    searchHighlighted = searchExpanded || hasActiveFilter,
+                                    onToggleSearch = { searchExpanded = !searchExpanded },
+                                    compactMode = uiSettings.compactServerList,
+                                    onToggleCompact = {
+                                        SettingsStore.update(context) { s ->
+                                            s.copy(compactServerList = !s.compactServerList)
+                                        }
+                                    },
+                                    onPing = onPing)
+                                AnimatedVisibility(
+                                    visible = searchExpanded && (state.profiles.isNotEmpty() || state.concealed.isNotEmpty()),
+                                    enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                                    exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
+                                ) {
+                                    ServersSearchBar(
+                                        query = searchQuery,
+                                        onQueryChange = { searchQuery = it },
+                                        protocolFilter = protocolFilter,
+                                        onProtocolFilterChange = { protocolFilter = it },
+                                        aliveOnly = aliveOnly,
+                                        onAliveOnlyChange = { aliveOnly = it },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 8.dp)
+                                            .graphicsLayer { alpha = headerAlpha },
+                                    )
+                                }
                             }
                             if (dropdownOpen) {
                                 // The catcher over the dimmed list: no ripple, no press — a tap
@@ -608,7 +677,7 @@ fun ServersScreen(
                             // overhanging pin off at the row's edge whenever it dimmed.
                             foldDim = rowFoldDim,
                             pingSweepStart = state.pingStartedAt,
-                            pingingIds = state.pingingIds,
+                            isPingingRow = profile.id in state.pingingIds,
                         )
                         if (dropdownOpen) {
                             Box(Modifier.matchParentSize()
@@ -654,6 +723,10 @@ private fun ServersHeader(
     /** Whether the concealed rows currently stand in the list — the reveal mode's own flag. */
     revealed: Boolean,
     onToggleReveal: () -> Unit,
+    searchHighlighted: Boolean = false,
+    onToggleSearch: () -> Unit = {},
+    compactMode: Boolean = false,
+    onToggleCompact: () -> Unit = {},
     onPing: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -713,6 +786,36 @@ private fun ServersHeader(
                 )
             }
         }
+        if (state.profiles.isNotEmpty()) {
+            Box(Modifier.graphicsLayer { this.alpha = alpha }) {
+                InfoChip(
+                    value = "",
+                    icon = R.drawable.ic_search,
+                    description = stringResource(R.string.servers_search_action),
+                    container = (if (searchHighlighted) colors.secondaryContainer else colors.surfaceContainerLow)
+                        .withSurfaceOpacity(),
+                    content = if (searchHighlighted) colors.onSecondaryContainer else colors.onSurface,
+                    onClick = {
+                        poke()
+                        onToggleSearch()
+                    },
+                )
+            }
+            Box(Modifier.graphicsLayer { this.alpha = alpha }) {
+                InfoChip(
+                    value = "",
+                    icon = R.drawable.ic_cards_stack,
+                    description = stringResource(R.string.servers_compact_mode),
+                    container = (if (compactMode) colors.secondaryContainer else colors.surfaceContainerLow)
+                        .withSurfaceOpacity(),
+                    content = if (compactMode) colors.onSecondaryContainer else colors.onSurface,
+                    onClick = {
+                        poke()
+                        onToggleCompact()
+                    },
+                )
+            }
+        }
         // The list's own order, last in the row: the chip wears the standing mode's
         // name, the tap trades it for the small menu of the four. Same stance as the
         // row menus — the popup under the chip, the rest of the list dropped into its
@@ -751,6 +854,159 @@ private fun ServersHeader(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ServersSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    protocolFilter: String,
+    onProtocolFilterChange: (String) -> Unit,
+    aliveOnly: Boolean,
+    onAliveOnlyChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val poke = rememberHapticPoke()
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = colors.surfaceContainerHigh.withSurfaceOpacity(),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_search),
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.servers_search_hint),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+                        cursorBrush = SolidColor(colors.primary),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = stringResource(R.string.servers_search_clear),
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                poke()
+                                onQueryChange("")
+                            },
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val allSelected = protocolFilter.isEmpty() && !aliveOnly
+            ServerFilterChip(
+                label = stringResource(R.string.servers_filter_all),
+                selected = allSelected,
+                onClick = {
+                    poke()
+                    onProtocolFilterChange("")
+                    onAliveOnlyChange(false)
+                },
+            )
+            ServerFilterChip(
+                label = stringResource(R.string.servers_filter_vless),
+                selected = protocolFilter == "VLESS",
+                onClick = {
+                    poke()
+                    onProtocolFilterChange(if (protocolFilter == "VLESS") "" else "VLESS")
+                },
+            )
+            ServerFilterChip(
+                label = stringResource(R.string.servers_filter_hy2),
+                selected = protocolFilter == "HY2",
+                onClick = {
+                    poke()
+                    onProtocolFilterChange(if (protocolFilter == "HY2") "" else "HY2")
+                },
+            )
+            ServerFilterChip(
+                label = stringResource(R.string.servers_filter_alive),
+                selected = aliveOnly,
+                onClick = {
+                    poke()
+                    onAliveOnlyChange(!aliveOnly)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ServerFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val container by animateColorAsState(
+        targetValue = (if (selected) colors.secondaryContainer else colors.surfaceContainerLow)
+            .withSurfaceOpacity(),
+        animationSpec = motion.defaultEffectsSpec(),
+        label = "filter chip container",
+    )
+    val content by animateColorAsState(
+        targetValue = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
+        animationSpec = motion.defaultEffectsSpec(),
+        label = "filter chip content",
+    )
+    Surface(
+        shape = CircleShape,
+        color = container,
+        contentColor = content,
+        onClick = onClick,
+        border = if (selected) {
+            androidx.compose.foundation.BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f))
+        } else {
+            null
+        },
+        modifier = Modifier.focusRing(circular = true),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            maxLines = 1,
+        )
     }
 }
 
@@ -2372,8 +2628,8 @@ private fun ServerGroupRow(
     onCopyText: (String) -> Unit,
     /** The running sweep's start, or null — the stamp the row's old answer wears struck through. */
     pingSweepStart: Long?,
-    /** The profiles a single ask is measuring right now — their rows wear the strike too. */
-    pingingIds: Set<String> = emptySet(),
+    /** Whether a targeted single-server ask is measuring this row right now. */
+    isPingingRow: Boolean = false,
     /** The fold's half-light over the rows, read at draw time — see [ServerRow]. */
     foldDim: () -> Float,
 ) {
@@ -2446,7 +2702,7 @@ private fun ServerGroupRow(
         shape = shape,
         foldDim = foldDim,
         pingSweepStart = pingSweepStart,
-        pingingIds = pingingIds,
+        isPingingRow = isPingingRow,
     )
 }
 
@@ -2474,6 +2730,55 @@ private fun ServersEmpty() {
                 color = colors.onSurfaceVariant,
             )
         }
+    }
+}
+
+private data class ServerRowParsedTitle(
+    val pride: slop.miho.chumpy.ui.components.PrideFlag?,
+    val flag: String?,
+    val stickers: List<String>,
+    val title: String,
+)
+
+@Composable
+private fun PingInlineBadge(
+    delayMillis: Long?,
+    darkRow: Boolean,
+    crossed: Boolean,
+    strike: TextDecoration?,
+    textColor: Color,
+) {
+    val dotColor = when {
+        delayMillis == null || delayMillis > 300L ->
+            if (darkRow) Color(0xFFEF5350) else Color(0xFFD32F2F)
+        delayMillis >= 120L ->
+            if (darkRow) Color(0xFFFFCA28) else Color(0xFFD97706)
+        else ->
+            if (darkRow) Color(0xFF66BB6A) else Color(0xFF2E7D32)
+    }.let { if (crossed) it.copy(alpha = 0.45f) else it }
+    val value = delayMillis?.let {
+        stringResource(R.string.servers_ping_ms, it.toInt())
+    } ?: stringResource(R.string.servers_offline)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = "  ·  ",
+            color = textColor,
+            maxLines = 1,
+        )
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(dotColor),
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = buildAnnotatedString {
+                withStyle(SpanStyle(textDecoration = strike)) { append(value) }
+            },
+            color = textColor,
+            maxLines = 1,
+        )
     }
 }
 
@@ -2505,8 +2810,8 @@ private fun ServerRow(
     shape: Shape,
     /** The running sweep's start, or null — the stamp the row's old answer wears struck through. */
     pingSweepStart: Long? = null,
-    /** The profiles a single ask is measuring right now — their rows wear the strike too. */
-    pingingIds: Set<String> = emptySet(),
+    /** Whether a targeted single-server ask is measuring this row right now. */
+    isPingingRow: Boolean = false,
     // The fold's half-light over the list, read in the row's layers at draw time so
     // the fold's frames never recompose it. The row dims itself in pieces — the card
     // here, the pin below — instead of one group over the whole row: a grouped layer
@@ -2516,26 +2821,25 @@ private fun ServerRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
-    // The pride easter egg: a name leading with the rainbow or the trans flag sets the
-    // whole row drifting through the rainbow — the RAINBOW accent's slow cycle, on this
-    // one row instead of the whole scheme. The flag itself rides the icon slot, like the
-    // country flags do, and comes off the name.
-    val (pride, prideStripped) = splitLeadingPrideFlag(
-        profile.displayLabel(LocalUiSettings.current.maskAddresses),
-    )
-    // The flag the panel put at the front of the name moves into the icon slot; the
-    // headline shows the name without it.
-    val (flag, flagStripped) = splitLeadingFlag(prideStripped)
-    // The emoji some panels pack in past the flag, with the sticker setting on, come
-    // off the title too and ride the tile's corners as outlined stickers; while off
-    // they stay title text, exactly as they were.
-    val (stickers, stickerStripped) =
-        if (LocalUiSettings.current.emojiStickers) splitLeadingEmoji(flagStripped)
-        else emptyList<String>() to flagStripped
-    // The addresses' curtain: a nameless row would have shown the address itself, so
-    // the headline stands empty instead — the address keeps out of sight entirely.
-    val masked = LocalUiSettings.current.maskAddresses
-    val title = stickerStripped.ifEmpty { if (masked) "" else profile.server }
+    val uiSettings = LocalUiSettings.current
+    val masked = uiSettings.maskAddresses
+    val compact = uiSettings.compactServerList
+    val emojiStickers = uiSettings.emojiStickers
+    // Cached per row content + display toggles so selection/dim animations and list
+    // refreshes do not re-scan Unicode codepoints on every visible row.
+    val parsedTitle = remember(profile.remarks, profile.server, profile.type, masked, emojiStickers) {
+        val (p, prideStripped) = splitLeadingPrideFlag(profile.displayLabel(masked))
+        val (f, flagStripped) = splitLeadingFlag(prideStripped)
+        val (st, stickerStripped) =
+            if (emojiStickers) splitLeadingEmoji(flagStripped)
+            else emptyList<String>() to flagStripped
+        val t = stickerStripped.ifEmpty { if (masked) "" else profile.server }
+        ServerRowParsedTitle(p, f, st, t)
+    }
+    val pride = parsedTitle.pride
+    val flag = parsedTitle.flag
+    val stickers = parsedTitle.stickers
+    val title = parsedTitle.title
     val darkRow = colors.surface.luminance() < 0.5f
     val cyclingHue = if (pride != null) prideHueCycle() else null
 
@@ -2592,7 +2896,7 @@ private fun ServerRow(
     // the stamp and the strike comes off it. A single ask (a menu ping, a balancer's
     // targeted sweep) strikes its own row the same way, so the ask is never mistaken
     // for being ignored.
-    val crossed = profile.id in pingingIds ||
+    val crossed = isPingingRow ||
         (pingSweepStart != null && (profile.lastTestAt ?: 0L) < pingSweepStart)
     val strike = if (crossed) TextDecoration.LineThrough else null
     val resultPoke = rememberHapticSoftPoke()
@@ -2657,21 +2961,20 @@ private fun ServerRow(
                     .restoreControllerFocus(menu?.open == true)
                     .then(rowAction)
                     // ListItem's own floor: a two-line row stands at least 72dp tall —
-                    // the M3 measure's minimum, which the hand layout shed, squashing
-                    // the rows into thin strips.
-                    .heightIn(min = 72.dp)
-                    // ListItem's own frame: 16dp at the sides, 8dp above and below.
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                    // compact mode collapses to a crisp single 50dp row.
+                    .heightIn(min = if (compact) 50.dp else 72.dp)
+                    // ListItem's own frame: 16dp at the sides, tighter vertical air in compact mode.
+                    .padding(
+                        start = if (compact) 14.dp else 16.dp,
+                        end = if (compact) 14.dp else 16.dp,
+                        top = if (compact) 6.dp else 8.dp,
+                        bottom = if (compact) 6.dp else 8.dp,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // MD3 list leading icon: 24dp icon on a 40dp tonal container. Selection
-                // morphs the circle into the MD3 cookie — the pick's mark — and the
-                // cookie turns only while the tunnel is up: the spin is the connection's
-                // pulse, the shape alone carries the pick while it is down. A name's
-                // leading flag takes the slot (Twemoji or system per the style setting);
-                // names without one keep the globe.
+                // MD3 list leading icon: 24dp icon on a 40dp tonal container (34dp in compact mode).
                 Box(
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(if (compact) 34.dp else 40.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (selectionChecked != true) {
@@ -2727,7 +3030,7 @@ private fun ServerRow(
                         }
                     }
                 }
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(if (compact) 12.dp else 16.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -2736,32 +3039,17 @@ private fun ServerRow(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        // The last real ping: a number, "can't ping", or nothing at all
-                        // yet. A sweep's fresh answer takes the old one's seat with a
-                        // hand-over: the old fades out, the new flies in from the right —
-                        // the rows trade their numbers one by one as the sweep answers
-                        // each of them. A balancer wears no number: its member of the
-                        // moment is the live tunnel's own delay, which Home's chip reads.
-                        // Under simple transitions the number just takes its seat: the
-                        // hand-over rides a full transition per row, a price the weak
-                        // devices the mode is for pay on every page open, for an
-                        // animation they asked to shed.
+                        // The last real ping with 3-tier quality dot: green (<120 ms),
+                        // amber (120..300 ms), red (>300 ms or unreachable).
                         run {
                             if (LocalUiSettings.current.simpleTransitions) {
                                 if (hasPingResult) {
-                                    val value = displayedDelay?.let {
-                                        stringResource(R.string.servers_ping_ms, it.toInt())
-                                    } ?: stringResource(R.string.servers_offline)
-                                    // The strike wears the value alone: the separator is
-                                    // the row's own punctuation, and punctuation doesn't
-                                    // answer to the sweep.
-                                    Text(
-                                        text = buildAnnotatedString {
-                                            append("  ·  ")
-                                            withStyle(SpanStyle(textDecoration = strike)) { append(value) }
-                                        },
-                                        color = extraColor,
-                                        maxLines = 1,
+                                    PingInlineBadge(
+                                        delayMillis = displayedDelay,
+                                        darkRow = darkRow,
+                                        crossed = crossed,
+                                        strike = strike,
+                                        textColor = extraColor,
                                     )
                                 }
                             } else {
@@ -2775,47 +3063,45 @@ private fun ServerRow(
                                     label = "ping",
                                 ) { (delay, show) ->
                                     if (show) {
-                                        val text = delay?.let {
-                                            stringResource(R.string.servers_ping_ms, it.toInt())
-                                        } ?: stringResource(R.string.servers_offline)
-                                        Text(
-                                            text = buildAnnotatedString {
-                                                append("  ·  ")
-                                                withStyle(SpanStyle(textDecoration = strike)) { append(text) }
-                                            },
-                                            color = extraColor,
-                                            maxLines = 1,
+                                        PingInlineBadge(
+                                            delayMillis = delay,
+                                            darkRow = darkRow,
+                                            crossed = crossed,
+                                            strike = strike,
+                                            textColor = extraColor,
                                         )
                                     }
                                 }
                             }
                         }
                     }
-                    Text(
-                        text = if (profile.type == ProfileType.BALANCER) {
-                            // The balancer's own line: how wide it picks, and how.
-                            listOfNotNull(
-                                pluralStringResource(
-                                    R.plurals.servers_balancer_members,
-                                    profile.balancerMemberKeys.size,
-                                    profile.balancerMemberKeys.size,
-                                ),
-                                balancerStrategyLabel(profile),
-                            ).joinToString("  ·  ")
-                        } else {
-                            // The addresses' curtain: the protocol keeps its name, the
-                            // endpoint keeps out of sight — no placeholder stands in,
-                            // the line just ends where the address began.
-                            listOfNotNull(
-                                protocolLabel(profile),
-                                if (masked) null else "${profile.server}:${profile.serverPort}",
-                            ).joinToString("  ·  ")
-                        },
-                        color = supportingColor,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (!compact) {
+                        Text(
+                            text = if (profile.type == ProfileType.BALANCER) {
+                                // The balancer's own line: how wide it picks, and how.
+                                listOfNotNull(
+                                    pluralStringResource(
+                                        R.plurals.servers_balancer_members,
+                                        profile.balancerMemberKeys.size,
+                                        profile.balancerMemberKeys.size,
+                                    ),
+                                    balancerStrategyLabel(profile),
+                                ).joinToString("  ·  ")
+                            } else {
+                                // The addresses' curtain: the protocol keeps its name, the
+                                // endpoint keeps out of sight — no placeholder stands in,
+                                // the line just ends where the address began.
+                                listOfNotNull(
+                                    protocolLabel(profile),
+                                    if (masked) null else "${profile.server}:${profile.serverPort}",
+                                ).joinToString("  ·  ")
+                            },
+                            color = supportingColor,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 // The concealed row's own mark: the slashed eye at the end, the chip's
                 // icon riding the row itself — the reveal mode's uniform. Otherwise no

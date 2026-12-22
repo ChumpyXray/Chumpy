@@ -79,4 +79,21 @@ class UpdateCheckTest {
         // And a tag that is not a version cannot outrank anything.
         assertNull(UpdateCheck.parseLatest("""{"tag_name":"milestone-3","assets":[]}""", listOf("arm64-v8a")))
     }
+
+    @Test
+    fun `cancel action cleans partial apk directly`() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val dest = UpdatePrefs.apkFile(context, "v9.9.9")
+        val part = java.io.File(dest.parentFile, "${dest.name}.part").apply {
+            parentFile?.mkdirs()
+            writeText("partial")
+        }
+        assertTrue(part.exists())
+        slop.miho.chumpy.core.UpdateActionReceiver().onReceive(
+            context,
+            android.content.Intent(slop.miho.chumpy.core.UpdateIntents.CANCEL)
+                .putExtra(slop.miho.chumpy.core.UpdateIntents.EXTRA_TAG, "v9.9.9"),
+        )
+        assertFalse(part.exists())
+    }
 }

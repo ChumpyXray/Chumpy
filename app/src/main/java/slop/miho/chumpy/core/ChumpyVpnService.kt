@@ -1,14 +1,18 @@
 package slop.miho.chumpy.core
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -17,8 +21,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.RemoteException
 import android.os.StrictMode
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,8 +33,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import slop.miho.chumpy.MainActivity
 import slop.miho.chumpy.R
+import slop.miho.chumpy.data.AtomicSnapshot
 import slop.miho.chumpy.data.ConnectionStore
 import slop.miho.chumpy.data.PerAppMode
+import slop.miho.chumpy.data.TrafficFormat
+import java.io.File
+import java.net.InetAddress
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -111,8 +121,13 @@ class ChumpyVpnService : VpnService() {
          * winning is a loop otherwise. Reset the moment a tunnel stays up.
          */
         private const val AUTO_RECONNECT_ATTEMPT_CAP = 3
+        private const val TRAFFIC_SAMPLE_MILLIS = 30_000L
+        private const val NOTIFICATION_SPEED_MILLIS = 2_000L
+        private const val REQUEST_RECYCLE_RESTART = 99
+        private const val PENDING_RESTART_TTL_MILLIS = 30_000L
 
         const val ACTION_CONNECT = "slop.miho.chumpy.core.CONNECT"
+        private const val ACTION_RECYCLE_RESTART = "slop.miho.chumpy.core.RECYCLE_RESTART"
         private const val ACTION_RESTORE_NOTIFICATION = "slop.miho.chumpy.core.RESTORE_NOTIFICATION"
         const val ACTION_DISCONNECT = "slop.miho.chumpy.core.DISCONNECT"
 
@@ -180,12 +195,14 @@ class ChumpyVpnService : VpnService() {
 
         fun startDisconnect(context: Context) {
             val intent = Intent(context, ChumpyVpnService::class.java).setAction(ACTION_DISCONNECT)
-            // The service is foreground while running, so a plain start is enough there; a
-            // not-yet-started service answers DISCONNECT by stopping immediately.
+            // When running in foreground, startService is permitted even from background;
+            // if it throws IllegalStateException on Android 8+, the service is not in
+            // foreground anyway, so stopService tears down any idle instance without
+            // risking ForegroundServiceStartNotAllowedException on Android 12+.
             try {
                 context.startService(intent)
-            } catch (_: Exception) {
-                context.startForegroundService(intent)
+            } catch (_: IllegalStateException) {
+                runCatching { context.stopService(Intent(context, ChumpyVpnService::class.java)) }
             }
         }
     }
@@ -262,6 +279,9 @@ class ChumpyVpnService : VpnService() {
     @Volatile
     private var upstream: Network? = null
 
+    @Volatile
+    private var upstreamAddresses: Set<InetAddress> = emptySet()
+
     /** Whether the watch's first report already named the network we are on. */
     @Volatile
     private var watchSeeded = false
@@ -282,14 +302,122 @@ class ChumpyVpnService : VpnService() {
     /** The handover timer's own looper; holds re-dials and authorization checks only. */
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    @Volatile
+    private var screenInteractive = true
+
+    @Volatile
+    private var notificationSpeedEnabled = false
+
+    @Volatile
+    private var lastNotificationSpeedLine: String? = null
+
+    private var screenStateReceiver: BroadcastReceiver? = null
+
     private val trafficSample: Runnable = Runnable {
         if (destroyed || !XrayCore.isRunning) return@Runnable
         worker.execute {
             if (XrayCore.isRunning) {
                 XrayCore.sampleTraffic()
-                mainHandler.postDelayed(trafficSample, 5_000L)
+                scheduleTrafficSample()
             }
         }
+    }
+
+    private fun scheduleTrafficSample() {
+        mainHandler.post {
+            mainHandler.removeCallbacks(trafficSample)
+            if (!destroyed && XrayCore.isRunning) {
+                mainHandler.postDelayed(trafficSample, TRAFFIC_SAMPLE_MILLIS)
+            }
+        }
+    }
+
+    private val notificationSpeedSample: Runnable = Runnable {
+        if (destroyed || !screenInteractive || !notificationSpeedEnabled || !XrayCore.isRunning) return@Runnable
+        worker.execute {
+            if (destroyed || !screenInteractive || !notificationSpeedEnabled || !XrayCore.isRunning) return@execute
+            if (XrayCore.currentStatus().state != TunnelState.UP) return@execute
+            val rates = XrayCore.sampleNotificationSpeed()
+            val speedLine = TrafficFormat.formatDualRate(rates[0], rates[1])
+            if (speedLine != lastNotificationSpeedLine) {
+                lastNotificationSpeedLine = speedLine
+                mainHandler.post {
+                    if (!destroyed && screenInteractive && notificationSpeedEnabled &&
+                        XrayCore.currentStatus().state == TunnelState.UP) {
+                        getSystemService(NotificationManager::class.java)
+                            ?.notify(NOTIFICATION_ID, buildNotification(speedLine))
+                    }
+                }
+            }
+            scheduleNotificationSpeed()
+        }
+    }
+
+    private fun scheduleNotificationSpeed(delayMillis: Long = NOTIFICATION_SPEED_MILLIS) {
+        mainHandler.post {
+            mainHandler.removeCallbacks(notificationSpeedSample)
+            if (!destroyed && screenInteractive && notificationSpeedEnabled &&
+                XrayCore.isRunning && XrayCore.currentStatus().state == TunnelState.UP) {
+                mainHandler.postDelayed(notificationSpeedSample, delayMillis)
+            }
+        }
+    }
+
+    private fun stopNotificationSpeed() {
+        lastNotificationSpeedLine = null
+        mainHandler.post {
+            mainHandler.removeCallbacks(notificationSpeedSample)
+        }
+    }
+
+    private fun pendingRestartFile(): File =
+        File(File(filesDir, "core").apply { mkdirs() }, "pending-restart")
+
+    private fun recycleRestartIntent(): PendingIntent =
+        PendingIntent.getForegroundService(
+            this,
+            REQUEST_RECYCLE_RESTART,
+            Intent(this, ChumpyVpnService::class.java).setAction(ACTION_RECYCLE_RESTART),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+    @Synchronized
+    private fun clearPendingRestart() {
+        runCatching { pendingRestartFile().delete() }
+        runCatching {
+            getSystemService(AlarmManager::class.java)?.cancel(recycleRestartIntent())
+        }
+    }
+
+    @Synchronized
+    private fun consumePendingRestart(): Boolean {
+        val file = pendingRestartFile()
+        val raw = runCatching { AtomicSnapshot.read(file) }.getOrNull()
+        runCatching { file.delete() }
+        val timestamp = raw?.trim()?.toLongOrNull() ?: return false
+        return System.currentTimeMillis() - timestamp in 0..PENDING_RESTART_TTL_MILLIS
+    }
+
+    @Synchronized
+    private fun recycleCoreForRestart(command: Int) {
+        // Disconnect may have arrived while waiting for the native loop to stop.
+        if (destroyed || command != commandGeneration.get()) return
+        Log.w(TAG, "Core shutdown is wedged during restart; recycling :core process cleanly")
+        stopTunnelWatch()
+        closeTun()
+        closeKeptTun()
+        runCatching {
+            AtomicSnapshot.write(pendingRestartFile(), System.currentTimeMillis().toString())
+        }
+        runCatching {
+            getSystemService(AlarmManager::class.java)?.set(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                SystemClock.elapsedRealtime() + 350L,
+                recycleRestartIntent(),
+            )
+        }
+        XrayCore.publish(TunnelStatus(TunnelState.CONNECTING))
+        XrayCore.recycleProcessSoon(150L)
     }
 
     /** Set by the auto-reconnect: the next tunnel outcome — up, or failed — edits the fall notice. */
@@ -364,6 +492,18 @@ class ChumpyVpnService : VpnService() {
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
     }
 
+    private fun applyUnderlyingNetwork(network: Network?) {
+        if (tunInterface == null) return
+        try {
+            // Passing null hands underlying network tracking back to the system default
+            // rather than emptyArray() (which marks the VPN as having zero upstream
+            // networks and can leave apps offline if a ROM skips a subsequent onAvailable).
+            setUnderlyingNetworks(if (network != null) arrayOf(network) else null)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not update underlying network", e)
+        }
+    }
+
     /**
      * Watches the network that carries the tunnel, v2rayNG's way: the plain
      * registerDefaultNetworkCallback would report the VPN's own interface as the default
@@ -375,9 +515,10 @@ class ChumpyVpnService : VpnService() {
         override fun onAvailable(network: Network) {
             val previous = upstream
             upstream = network
+            upstreamAddresses = emptySet()
             // Declare what carries the VPN: the system's picture of the tunnel — its
             // meteredness above all — follows the real network, not the one that died.
-            if (tunInterface != null) setUnderlyingNetworks(arrayOf(network))
+            applyUnderlyingNetwork(network)
             if (!watchSeeded) {
                 // The registration's own first report names the network we started on.
                 watchSeeded = true
@@ -388,9 +529,40 @@ class ChumpyVpnService : VpnService() {
             if (previous != network) scheduleHandover()
         }
 
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            if (networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
+            if (!networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return
+            val previous = upstream
+            if (previous == null || previous == network) {
+                upstream = network
+                applyUnderlyingNetwork(network)
+                if (previous == null && watchSeeded) {
+                    scheduleHandover()
+                }
+            }
+        }
+
+        override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+            if (network != upstream) return
+            applyUnderlyingNetwork(network)
+            val addresses = linkProperties.linkAddresses
+                .mapNotNull { it.address }
+                .filterNot { it.isLinkLocalAddress || it.isLoopbackAddress }
+                .toSet()
+            val previousAddresses = upstreamAddresses
+            if (addresses.isNotEmpty()) {
+                upstreamAddresses = addresses
+                if (watchSeeded && previousAddresses.isNotEmpty() && previousAddresses != addresses) {
+                    scheduleHandover()
+                }
+            }
+        }
+
         override fun onLost(network: Network) {
             if (network != upstream) return
             upstream = null
+            upstreamAddresses = emptySet()
+            applyUnderlyingNetwork(null)
         }
     }
 
@@ -400,11 +572,62 @@ class ChumpyVpnService : VpnService() {
         val policy = StrictMode.ThreadPolicy.Builder().permitAll().build()
         StrictMode.setThreadPolicy(policy)
         XrayCore.init(this)
+        screenInteractive = getSystemService(PowerManager::class.java)?.isInteractive != false
+        notificationSpeedEnabled = ConnectionStore.current(this).notificationSpeed
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        screenInteractive = false
+                        mainHandler.removeCallbacks(notificationSpeedSample)
+                    }
+                    Intent.ACTION_SCREEN_ON -> {
+                        screenInteractive = true
+                        if (!destroyed && notificationSpeedEnabled && XrayCore.isRunning) {
+                            worker.execute {
+                                XrayCore.resetNotificationTrafficBaseline()
+                                scheduleNotificationSpeed(1_000L)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        runCatching {
+            registerReceiver(
+                receiver,
+                IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_OFF)
+                    addAction(Intent.ACTION_SCREEN_ON)
+                },
+            )
+            screenStateReceiver = receiver
+        }
         @Suppress("DEPRECATION")
         val observer = object : android.os.FileObserver(filesDir.absolutePath, MOVED_TO or CLOSE_WRITE) {
             override fun onEvent(event: Int, path: String?) {
                 if (path == slop.miho.chumpy.data.SettingsStore.TILE_SETTINGS_FILE) {
                     mainHandler.post { if (!destroyed && XrayCore.isRunning) ensureForeground() }
+                } else if (path == "connection-settings.json") {
+                    val enabled = ConnectionStore.current(this@ChumpyVpnService).notificationSpeed
+                    if (enabled != notificationSpeedEnabled) {
+                        notificationSpeedEnabled = enabled
+                        if (enabled) {
+                            worker.execute {
+                                XrayCore.resetNotificationTrafficBaseline()
+                                lastNotificationSpeedLine = TrafficFormat.formatDualRate(0L, 0L)
+                                mainHandler.post {
+                                    if (!destroyed && XrayCore.isRunning) ensureForeground()
+                                }
+                                scheduleNotificationSpeed()
+                            }
+                        } else {
+                            stopNotificationSpeed()
+                            mainHandler.post {
+                                if (!destroyed && XrayCore.isRunning) ensureForeground()
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -429,9 +652,20 @@ class ChumpyVpnService : VpnService() {
         ensureForeground()
         // Always-on restarts from the OS deliver the VpnService interface action, or null.
         val systemVpnStart = intent == null || intent.action == VpnService.SERVICE_INTERFACE
+        val recycleStart = intent?.action == ACTION_RECYCLE_RESTART
+        val pendingRestart = (systemVpnStart || recycleStart) && consumePendingRestart()
+        if (recycleStart && !pendingRestart) {
+            // A cancelled or expired alarm must not start a new VPN session.
+            if (XrayCore.currentStatus().state == TunnelState.DOWN) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            return START_STICKY
+        }
         // The flag read off the file, not this process's prefs cache: the UI wrote it,
         // and the cache never saw that write.
-        if (systemVpnStart && !ConnectionStore.autoReconnectFresh(this)) {
+        if (systemVpnStart && !pendingRestart && !ConnectionStore.autoReconnectFresh(this)) {
             // The system wants its VPN back — the always-on engine's restart, the sticky
             // resurrection after the core process died — but nobody asked for it.
             // Auto-reconnect off: the tunnel stays down, and the alert's Reconnect is
@@ -441,7 +675,7 @@ class ChumpyVpnService : VpnService() {
             stopVpn(getString(R.string.notif_interrupted_off))
             return START_NOT_STICKY
         }
-        val action = if (systemVpnStart) ACTION_CONNECT else intent?.action
+        val action = if (systemVpnStart) ACTION_CONNECT else intent.action
         when (action) {
             ACTION_DISCONNECT -> stopVpn()
             else -> startOrReloadVpn()
@@ -464,6 +698,9 @@ class ChumpyVpnService : VpnService() {
     override fun onDestroy() {
         super.onDestroy()
         destroyed = true
+        screenStateReceiver?.let { runCatching { unregisterReceiver(it) } }
+        screenStateReceiver = null
+        stopNotificationSpeed()
         settingsObserver?.stopWatching()
         settingsObserver = null
         commandGeneration.incrementAndGet()
@@ -475,6 +712,7 @@ class ChumpyVpnService : VpnService() {
         }
         worker.shutdown()
         delayScope.cancel()
+        LatencyProbeClient.close()
         cancelNotification()
     }
 
@@ -491,6 +729,7 @@ class ChumpyVpnService : VpnService() {
 
     private fun startOrReloadVpn() {
         val generation = commandGeneration.incrementAndGet()
+        clearPendingRestart()
         XrayCore.publish(TunnelStatus(TunnelState.CONNECTING))
         worker.execute {
             if (generation != commandGeneration.get()) return@execute
@@ -504,7 +743,10 @@ class ChumpyVpnService : VpnService() {
                     ?: throw IllegalStateException(getString(R.string.error_no_config))
                 val connection = ConnectionStore.current(this)
                 stopTunnelWatch()
-                XrayCore.stopLoop()
+                if (!XrayCore.stopLoop(forRestart = true) || XrayCore.isTerminating()) {
+                    recycleCoreForRestart(generation)
+                    return@execute
+                }
                 closeTun()
                 closeKeptTun()
                 val tun = establishTun(connection.perAppMode, connection.bypassedApps, connection.bypassLan)
@@ -516,8 +758,15 @@ class ChumpyVpnService : VpnService() {
                 // The guards ride with the running tunnel: handovers under it re-dial it,
                 // and the authorization check catches the revoke a ROM never reports.
                 startTunnelWatch()
-                mainHandler.removeCallbacks(trafficSample)
-                mainHandler.post(trafficSample)
+                scheduleTrafficSample()
+                notificationSpeedEnabled = connection.notificationSpeed
+                XrayCore.resetNotificationTrafficBaseline()
+                lastNotificationSpeedLine = if (notificationSpeedEnabled) {
+                    TrafficFormat.formatDualRate(0L, 0L)
+                } else {
+                    null
+                }
+                scheduleNotificationSpeed()
                 if (announceAutoReconnect) {
                     announceAutoReconnect = false
                     notifyReconnected()
@@ -554,17 +803,25 @@ class ChumpyVpnService : VpnService() {
      */
     private fun stopVpn(interruptionReason: String? = null, keepTun: Boolean = false, reconnectAfter: Boolean = false) {
         val generation = commandGeneration.incrementAndGet()
+        if (!reconnectAfter) clearPendingRestart()
         // The watch goes first: no handover may schedule behind a stop, and one already
         // waiting must die with it — nothing brings the tunnel back from the dead.
         stopTunnelWatch()
+        stopNotificationSpeed()
         // A stop retires the fall notice too: the tunnel is down by the user's own hand,
         // not fallen; the next connect is a tap in the app, not a rescue.
         cancelAlert()
         XrayCore.publish(TunnelStatus(TunnelState.DISCONNECTING))
         worker.execute {
+            var recycled = false
             try {
                 stopTunnelWatch()
-                XrayCore.stopLoop()
+                val stoppedCleanly = XrayCore.stopLoop(forRestart = reconnectAfter)
+                if (!stoppedCleanly && reconnectAfter && generation == commandGeneration.get()) {
+                    recycled = true
+                    recycleCoreForRestart(generation)
+                    return@execute
+                }
                 if (keepTun) {
                     keptTun = tunInterface
                     tunInterface = null
@@ -572,18 +829,20 @@ class ChumpyVpnService : VpnService() {
                     closeTun()
                 }
             } finally {
-                XrayCore.publish(TunnelStatus(TunnelState.DOWN))
-                if (interruptionReason != null) {
-                    notifyInterrupted(interruptionReason)
-                }
-                if (reconnectAfter && generation == commandGeneration.get()) {
-                    // The answer the toggle promised: no waiting, the climb back begins
-                    // the moment the fall is finished. The outcome edits the notice.
-                    Log.i(TAG, "Auto-reconnect: answering the fall at once")
-                    announceAutoReconnect = true
-                    startOrReloadVpn()
-                } else if (generation == commandGeneration.get()) {
-                    finishStoppedCommand(generation)
+                if (!recycled) {
+                    XrayCore.publish(TunnelStatus(TunnelState.DOWN))
+                    if (interruptionReason != null) {
+                        notifyInterrupted(interruptionReason)
+                    }
+                    if (reconnectAfter && generation == commandGeneration.get()) {
+                        // The answer the toggle promised: no waiting, the climb back begins
+                        // the moment the fall is finished. The outcome edits the notice.
+                        Log.i(TAG, "Auto-reconnect: answering the fall at once")
+                        announceAutoReconnect = true
+                        startOrReloadVpn()
+                    } else if (generation == commandGeneration.get()) {
+                        finishStoppedCommand(generation)
+                    }
                 }
             }
         }
@@ -630,10 +889,16 @@ class ChumpyVpnService : VpnService() {
         val command = commandGeneration.get()
         if (generation != watchGeneration.get() || !XrayCore.isRunning) return
         try {
-            XrayCore.stopLoop()
+            if (!XrayCore.stopLoop(forRestart = true) || XrayCore.isTerminating()) {
+                recycleCoreForRestart(command)
+                return
+            }
             val config = CoreConfigFile.readConfig(this)
                 ?: throw IllegalStateException(getString(R.string.error_no_config))
-            XrayCore.startLoop(config, XrayCore.currentTunFd())?.let { throw it }
+            XrayCore.startLoop(config, XrayCore.currentTunFd(), preservePort = true)?.let { throw it }
+            scheduleTrafficSample()
+            XrayCore.resetNotificationTrafficBaseline()
+            scheduleNotificationSpeed()
             Log.i(TAG, "The core re-dialed onto the network now under it")
         } catch (e: Exception) {
             XrayCore.recordTunnelFailure("The handover re-dial failed", e)
@@ -657,6 +922,7 @@ class ChumpyVpnService : VpnService() {
         connectivityManager = connectivity
         watching = true
         upstream = null
+        upstreamAddresses = emptySet()
         watchSeeded = false
         try {
             connectivity.requestNetwork(
@@ -684,6 +950,7 @@ class ChumpyVpnService : VpnService() {
         mainHandler.removeCallbacksAndMessages(null)
         watchGeneration.incrementAndGet()
         upstream = null
+        upstreamAddresses = emptySet()
         watchSeeded = false
         connectivityManager = null
         if (!watching) return
@@ -798,7 +1065,7 @@ class ChumpyVpnService : VpnService() {
         startForeground(NOTIFICATION_ID, buildNotification())
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(speedLine: String? = lastNotificationSpeedLine): Notification {
         val intent = PendingIntent.getActivity(
             this,
             0,
@@ -820,7 +1087,12 @@ class ChumpyVpnService : VpnService() {
             else -> getString(R.string.notif_disconnected)
         }
         val title = getString(R.string.app_name) + " " + getString(R.string.notif_separator) + " " + state
-        val text = if (subscription != null) "$subscription › $profile" else profile
+        val baseText = if (subscription != null) "$subscription › $profile" else profile
+        val text = if (status.state == TunnelState.UP && notificationSpeedEnabled && !speedLine.isNullOrEmpty()) {
+            "$baseText • $speedLine"
+        } else {
+            baseText
+        }
         // The notification's own off switch: the same disconnect path the app and the QS
         // tile take, without opening anything.
         val disconnect = PendingIntent.getService(

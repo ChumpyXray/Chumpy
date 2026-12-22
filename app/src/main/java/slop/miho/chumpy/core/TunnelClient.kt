@@ -14,6 +14,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 
 /**
  * UI-process side of the AIDL link to [ChumpyVpnService]. Connect and disconnect travel as
@@ -31,6 +32,8 @@ class TunnelClient(context: Context) {
 
     @Volatile
     private var service: ITunnelService? = null
+    private val connectedService = MutableStateFlow<ITunnelService?>(null)
+    @Volatile
     private var bound = false
 
     private val callbackLock = Any()
@@ -44,8 +47,8 @@ class TunnelClient(context: Context) {
     }
 
     private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            val remote = ITunnelService.Stub.asInterface(binder)
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            val remote = ITunnelService.Stub.asInterface(binder) ?: return
             val listener = object : ITunnelCallback.Stub() {
                 override fun onStateChanged(state: Int, error: String?) {
                     synchronized(callbackLock) {
@@ -60,16 +63,18 @@ class TunnelClient(context: Context) {
                 callback = listener
             }
             service = remote
+            connectedService.value = remote
             call(remote) { it.registerCallback(listener) }
         }
 
-        override fun onServiceDisconnected(name: ComponentName) {
+        override fun onServiceDisconnected(name: ComponentName?) {
             // ":core" died; BIND_AUTO_CREATE brings it back and we reconnect automatically.
             service = null
+            connectedService.value = null
             resetStatus()
         }
 
-        override fun onBindingDied(name: ComponentName) {
+        override fun onBindingDied(name: ComponentName?) {
             if (!bound) return
             unbind()
             bind()
@@ -90,6 +95,7 @@ class TunnelClient(context: Context) {
         service?.let { remote -> call(remote) { it.unregisterCallback(callback) } }
         context.unbindService(connection)
         service = null
+        connectedService.value = null
         resetStatus()
         bound = false
     }
@@ -139,8 +145,16 @@ class TunnelClient(context: Context) {
         return probeOnce(configJson, DelayProbe.BACKUP_URL)?.takeIf { it >= 0 }
     }
 
+    private suspend fun awaitService(timeoutMillis: Long = 5_000L): ITunnelService? {
+        service?.let { return it }
+        if (!bound) return null
+        return withTimeoutOrNull(timeoutMillis) {
+            connectedService.first { it != null }
+        }
+    }
+
     private suspend fun probeOnce(configJson: String, testUrl: String): Long? {
-        val remote = service ?: return null
+        val remote = awaitService() ?: return null
         val binder = remote.asBinder()
         val result = CompletableDeferred<Long?>()
         val deathRecipient = IBinder.DeathRecipient { result.complete(null) }
@@ -157,7 +171,7 @@ class TunnelClient(context: Context) {
                 // LatencyProbeService's executor and late replies only reach this deferred.
                 withTimeoutOrNull(60_000L) { result.await() }
             } finally {
-                binder.unlinkToDeath(deathRecipient, 0)
+                runCatching { binder.unlinkToDeath(deathRecipient, 0) }
             }
         } catch (_: RemoteException) {
             null

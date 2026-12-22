@@ -377,6 +377,10 @@ fun EmojiSticker(
     )
 }
 
+private data class StickerCacheKey(val emoji: String, val twemoji: Boolean, val sidePx: Int)
+
+private val stickerCache = android.util.LruCache<StickerCacheKey, ImageBitmap>(96)
+
 /**
  * The sticker as a bitmap: the emoji glyph drawn once, then re-drawn around itself at
  * sixteen bearings, tinted solid white — emoji arrive as color bitmaps or COLR layers,
@@ -384,6 +388,10 @@ fun EmojiSticker(
  * on top of its white silhouette leaves [STICKER_OUTLINE_SCALE] of the box as the outline.
  */
 private fun renderSticker(context: Context, emoji: String, twemoji: Boolean, boxPx: Float): ImageBitmap {
+    val side = boxPx.toInt().coerceAtLeast(1)
+    val cacheKey = StickerCacheKey(emoji, twemoji, side)
+    synchronized(stickerCache) { stickerCache.get(cacheKey) }?.let { return it }
+
     val outline = boxPx * STICKER_OUTLINE_SCALE
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = boxPx * STICKER_GLYPH_SCALE
@@ -394,7 +402,6 @@ private fun renderSticker(context: Context, emoji: String, twemoji: Boolean, box
     paint.measureText(emoji).takeIf { it > room }?.let { paint.textSize *= room / it }
     val width = paint.measureText(emoji)
     val metrics = paint.fontMetrics
-    val side = boxPx.toInt().coerceAtLeast(1)
     // The glyph bitmap: the emoji alone, centered.
     val glyph = createBitmap(side, side)
     Canvas(glyph).drawText(
@@ -406,16 +413,22 @@ private fun renderSticker(context: Context, emoji: String, twemoji: Boolean, box
     // The sticker: the silhouette copies go down first, white-tinted; the color glyph
     // lands on top after, re-covering the middle and leaving the white ring around it.
     val sticker = createBitmap(side, side)
-    val canvas = Canvas(sticker)
-    val silhouette = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-        colorFilter = PorterDuffColorFilter(android.graphics.Color.WHITE, PorterDuff.Mode.SRC_IN)
+    try {
+        val canvas = Canvas(sticker)
+        val silhouette = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = PorterDuffColorFilter(android.graphics.Color.WHITE, PorterDuff.Mode.SRC_IN)
+        }
+        for (bearing in 0 until OUTLINE_BEARINGS) {
+            val angle = (2.0 * Math.PI * bearing / OUTLINE_BEARINGS).toFloat()
+            canvas.drawBitmap(glyph, outline * cos(angle), outline * sin(angle), silhouette)
+        }
+        canvas.drawBitmap(glyph, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+    } finally {
+        glyph.recycle()
     }
-    for (bearing in 0 until OUTLINE_BEARINGS) {
-        val angle = (2.0 * Math.PI * bearing / OUTLINE_BEARINGS).toFloat()
-        canvas.drawBitmap(glyph, outline * cos(angle), outline * sin(angle), silhouette)
+    return sticker.asImageBitmap().also { rendered ->
+        synchronized(stickerCache) { stickerCache.put(cacheKey, rendered) }
     }
-    canvas.drawBitmap(glyph, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
-    return sticker.asImageBitmap()
 }
 
 /** The bundled Twemoji, loaded once per process; the system emoji font is the fallback. */

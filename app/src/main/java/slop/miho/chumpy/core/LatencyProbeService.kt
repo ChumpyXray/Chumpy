@@ -23,6 +23,7 @@ internal class LatencyProbeService : Service() {
             if (result == null) return
             try {
                 worker.execute {
+                    if (!result.asBinder().isBinderAlive) return@execute
                     report(result, XrayCore.measureOutboundDelay(configJson.orEmpty(), testUrl.orEmpty()))
                 }
             } catch (_: RejectedExecutionException) {

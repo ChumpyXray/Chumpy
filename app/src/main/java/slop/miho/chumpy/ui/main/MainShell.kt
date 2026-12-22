@@ -3,6 +3,7 @@ package slop.miho.chumpy.ui.main
 import androidx.activity.compose.LocalActivity
 import slop.miho.chumpy.ui.components.ControllerActivity
 import android.net.VpnService
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -106,8 +108,10 @@ import slop.miho.chumpy.ui.wallpapers.LocalBarCanFade
 import slop.miho.chumpy.ui.wallpapers.LocalBarCoverage
 import slop.miho.chumpy.ui.wallpapers.LocalBarUnderlay
 import slop.miho.chumpy.ui.wallpapers.LocalHasWallpaper
+import slop.miho.chumpy.ui.wallpapers.LocalHomeGlassProgress
 import slop.miho.chumpy.ui.wallpapers.LocalPageOnStage
 import slop.miho.chumpy.ui.wallpapers.LocalSurfaceOpacity
+import slop.miho.chumpy.ui.wallpapers.LocalWallpaperLayer
 import slop.miho.chumpy.ui.wallpapers.MAX_WALLPAPER_BLUR
 import slop.miho.chumpy.ui.wallpapers.WallpaperBackdrop
 import slop.miho.chumpy.ui.wallpapers.backdropTooDark
@@ -345,8 +349,27 @@ fun MainShell(viewModel: MainViewModel) {
         // into this layer while the bar's frost is on: the screen shows the layer as is, and
         // the bar re-draws the slice of it behind itself, blurred, as its glass. Off, nothing
         // is recorded and the content draws straight through.
-        val frost = settings.navigationBarBlur && !wide
+        val glassOverWallpaper = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            wallpaper != null &&
+            settings.glassSurfaces
+        val frost = (settings.navigationBarBlur || glassOverWallpaper) && !wide
         val behindBar = rememberGraphicsLayer()
+        val recordHomeGlass = glassOverWallpaper
+        val homeWallpaperLayer = rememberGraphicsLayer()
+        val parallaxActive = settings.wallpaperParallax &&
+            !settings.simpleTransitions &&
+            !controller &&
+            !wide
+        val parallaxOverscan = if (parallaxActive) 1.055f else 1f
+        val parallaxReader = remember { mutableStateOf<() -> Float>({ 0f }) }
+        val homeGlassReader = remember { mutableStateOf<() -> Float>({ if (atHome) 1f else 0f }) }
+        val wideNow = rememberUpdatedState(wide)
+        val homeGlassProgress = remember {
+            {
+                val strip = if (wideNow.value) 1f else homeGlassReader.value()
+                (arrival.value * strip).coerceIn(0f, 1f)
+            }
+        }
         val barHidden = animateFloatAsState(
             targetValue = if (barVisible) 0f else 1f,
             animationSpec = motion.defaultSpatialSpec(),
@@ -378,6 +401,8 @@ fun MainShell(viewModel: MainViewModel) {
             LocalControllerFocusExit provides { reseating.value },
             LocalSurfaceOpacity provides surfaceOpacity,
             LocalHasWallpaper provides (wallpaper != null),
+            LocalWallpaperLayer provides homeWallpaperLayer.takeIf { recordHomeGlass },
+            LocalHomeGlassProgress provides homeGlassProgress,
             LocalBackdropDark provides backdropDark,
             LocalBarCoverage provides barCoverage,
             LocalBarUnderlay provides barUnderlay,
@@ -400,16 +425,27 @@ fun MainShell(viewModel: MainViewModel) {
             wallpaper?.let { decoded ->
                 WallpaperBackdrop(
                     wallpaper = decoded,
-                    scale = { scale.value * (1f + arrivalReach * (1f - arrival.value)) },
+                    scale = { scale.value * parallaxOverscan * (1f + arrivalReach * (1f - arrival.value)) },
                     blur = { blur.value },
                     scrim = scrim,
                     scrimAlpha = { scrimAlpha.value },
                     desaturate = { desaturate.value },
                     offsetX = { settings.wallpaperOffsetX },
                     offsetY = { settings.wallpaperOffsetY },
+                    parallaxFraction = { if (parallaxActive) parallaxReader.value() else 0f },
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = arrival.value },
+                        .graphicsLayer { alpha = arrival.value }
+                        .then(
+                            if (recordHomeGlass) {
+                                Modifier.drawWithContent {
+                                    homeWallpaperLayer.record { this@drawWithContent.drawContent() }
+                                    drawLayer(homeWallpaperLayer)
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
             }
 
@@ -486,6 +522,8 @@ fun MainShell(viewModel: MainViewModel) {
                     selectedCategory = selectedCategory,
                     settingsOpen = settingsOpen,
                     interfaceScroll = interfaceScroll,
+                    onParallaxReader = { parallaxReader.value = it },
+                    onHomeGlassReader = { homeGlassReader.value = it },
                     pageEntranceRequester = pageEntranceRequester,
                     subscriptions = subscriptions,
                     selectedSubscription = selectedSubscription,
@@ -1033,6 +1071,8 @@ private fun MainPagerStrip(
     settingsOpen: Boolean,
     /** The interface settings page's scroll, owned above the modes so flips keep it. */
     interfaceScroll: ScrollState,
+    onParallaxReader: (() -> Float) -> Unit = {},
+    onHomeGlassReader: (() -> Float) -> Unit = {},
     /**
      * The two-pane split: Home's slot stands empty — the screen it names owns the left
      * pane there, and picking it parks this strip's half on the wallpaper alone.
@@ -1121,9 +1161,37 @@ private fun MainPagerStrip(
         // release or the spring home after a failed one. A fresh drag cancels it — the
         // finger takes the page over from wherever the animation has got it.
         var dragAnimJob by remember { mutableStateOf<Job?>(null) }
+        val directHomeGlass = animateFloatAsState(
+            targetValue = if (targetPosition == MainTab.HOME.ordinal) 1f else 0f,
+            animationSpec = motion.defaultEffectsSpec(),
+            label = "direct home glass",
+        )
         LaunchedEffect(targetPosition, directTransitions) {
             if (directTransitions) stripPosition.snapTo(targetPosition.toFloat())
             else stripPosition.animateTo(targetPosition.toFloat(), motion.defaultSpatialSpec())
+        }
+        SideEffect {
+            onParallaxReader {
+                val pos = if (!dragPosition.isNaN()) dragPosition else stripPosition.value
+                val groupStart = if (settingsOpen) settingsOffset.toFloat() else 0f
+                val groupSpan = (if (settingsOpen) SettingsCategory.entries.lastIndex else MainTab.entries.lastIndex)
+                    .coerceAtLeast(1).toFloat()
+                val center = groupStart + groupSpan / 2f
+                val halfSpan = (groupSpan / 2f).coerceAtLeast(0.5f)
+                ((center - pos) / halfSpan).coerceIn(-1f, 1f)
+            }
+            onHomeGlassReader {
+                if (directTransitions) {
+                    if (draggedSlot == MainTab.HOME.ordinal && !dragPosition.isNaN()) {
+                        (1f - dragPosition).coerceIn(0f, 1f)
+                    } else {
+                        directHomeGlass.value
+                    }
+                } else {
+                    val pos = if (!dragPosition.isNaN()) dragPosition else stripPosition.value
+                    (1f - pos).coerceIn(0f, 1f)
+                }
+            }
         }
 
         // The screen at a strip position: main tabs at 0..2, settings categories after them.

@@ -216,6 +216,12 @@ data class UiSettings(
      * leaves — above the cover it can never uncover the screen's sides.
      */
     val wallpaperUserScale: Float = 1f,
+    /** Single-line server cards (flag + name + ping) for dense subscription lists. */
+    val compactServerList: Boolean = false,
+    /** Android 12+ RenderEffect frosted blur on Home's server card and dialogs over wallpaper. */
+    val glassSurfaces: Boolean = true,
+    /** Gentle horizontal wallpaper parallax while swiping between main tabs. */
+    val wallpaperParallax: Boolean = true,
 )
 
 object SettingsStore {
@@ -242,11 +248,15 @@ object SettingsStore {
     fun update(context: Context, transform: (UiSettings) -> UiSettings) {
         val old = settings(context).value
         val updated = transform(old)
+        if (updated == old) return
         write(context, updated)
         settingsState.value = updated
+        // Only settings that actually affect the launcher widget's paint or labels trigger
+        // a debounced repaint, avoiding broadcast storms while dragging wallpaper/blur sliders.
         if (old.themeMode != updated.themeMode || old.flagStyle != updated.flagStyle ||
+            old.accent != updated.accent || old.customAccent != updated.customAccent ||
             old.maskAddresses != updated.maskAddresses) {
-            slop.miho.chumpy.widget.OrbWidget.tell(context)
+            publishWidget(context)
         }
         if (old.iconVariant != updated.iconVariant || old.accent != updated.accent ||
             old.themeMode != updated.themeMode || old.customAccent != updated.customAccent ||
@@ -256,6 +266,24 @@ object SettingsStore {
         // The launcher icon flips the moment the variant is picked — the aliases swap
         // under the launcher without a reinstall.
         if (updated.iconVariant != old.iconVariant) LauncherIcon.apply(context, updated.iconVariant)
+    }
+
+    private val widgetUpdates = kotlinx.coroutines.channels.Channel<Context>(
+        kotlinx.coroutines.channels.Channel.CONFLATED,
+    )
+    private val widgetWriter = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob(),
+    ).launch {
+        for (ctx in widgetUpdates) {
+            kotlinx.coroutines.delay(100)
+            var latest = ctx
+            while (true) latest = widgetUpdates.tryReceive().getOrNull() ?: break
+            runCatching { slop.miho.chumpy.widget.OrbWidget.tell(latest) }
+        }
+    }
+
+    private fun publishWidget(context: Context) {
+        widgetUpdates.trySend(context.applicationContext)
     }
 
     private val tileUpdates = kotlinx.coroutines.channels.Channel<Pair<Context, UiSettings>>(
@@ -379,6 +407,9 @@ object SettingsStore {
             } else {
                 null
             },
+            compactServerList = prefs.getBoolean(KEY_COMPACT_SERVERS, false),
+            glassSurfaces = prefs.getBoolean(KEY_GLASS_SURFACES, true),
+            wallpaperParallax = prefs.getBoolean(KEY_WALLPAPER_PARALLAX, true),
         )
         if (identityBlank) write(context, settings)
         return settings
@@ -423,6 +454,9 @@ object SettingsStore {
             .putFloat(KEY_WALLPAPER_USER_SCALE, settings.wallpaperUserScale)
             .putBoolean(KEY_NAVIGATION_BAR_BLUR, settings.navigationBarBlur)
             .putFloat(KEY_NAVIGATION_BAR_BLUR_INTENSITY, settings.navigationBarBlurIntensity)
+            .putBoolean(KEY_COMPACT_SERVERS, settings.compactServerList)
+            .putBoolean(KEY_GLASS_SURFACES, settings.glassSurfaces)
+            .putBoolean(KEY_WALLPAPER_PARALLAX, settings.wallpaperParallax)
             // Absent until the user picks: the screen-size default must keep applying.
             .also { editor ->
                 val classic = settings.classicNavigationBar
@@ -457,6 +491,9 @@ object SettingsStore {
     }
 
     private const val KEY_THEME = "theme_mode"
+    private const val KEY_COMPACT_SERVERS = "compact_server_list"
+    private const val KEY_GLASS_SURFACES = "glass_surfaces"
+    private const val KEY_WALLPAPER_PARALLAX = "wallpaper_parallax"
     private const val KEY_ACCENT = "accent"
     private const val KEY_SLOW = "slow_animations"
 

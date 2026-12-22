@@ -425,6 +425,7 @@
     <string name="local_proxy_port">Local SOCKS port (1024 to 65535)</string>
     <string name="local_port_reconnect">Applies on the next VPN connection. Turn off random selection to use the specified port.</string>
     <string name="error_naive_original_core">NaiveProxy is not supported by this Xray core. Choose another server.</string>
+    <string name="error_h2_transport_removed">Legacy HTTP/2 (h2) transport was removed from Xray core. Choose another server.</string>
     <string name="per_app_system_apps">Show system apps</string>
     <string name="per_app_system_apps_hint">Include Android services and preinstalled apps</string>
     <string name="settings_auto_ping">Auto ping</string>
@@ -433,4 +434,20 @@
     <string name="settings_auto_ping_network_only">Only when the network changes</string>
     <string name="settings_hide_duplicate_profiles">Hide duplicate profiles</string>
     <string name="settings_hide_duplicate_profiles_hint">Combine identical connections and auto-selection groups in the list</string>
+    <string name="servers_search_action">Search and filter</string>
+    <string name="servers_search_hint">Search server or region…</string>
+    <string name="servers_search_clear">Clear search</string>
+    <string name="servers_filter_all">All</string>
+    <string name="servers_filter_vless">VLESS</string>
+    <string name="servers_filter_hy2">HY2</string>
+    <string name="servers_filter_alive">Reachable</string>
+    <string name="servers_compact_mode">Compact server list</string>
+    <string name="servers_compact_mode_hint">Single-line rows with flag, server name, and ping</string>
+    <string name="settings_glass_surfaces">Frosted glass</string>
+    <string name="settings_glass_surfaces_hint">Blur the wallpaper behind the Home server card, bottom bar, and dialogs</string>
+    <string name="settings_wallpaper_parallax">Wallpaper tab parallax</string>
+    <string name="settings_wallpaper_parallax_hint">Gently shift the wallpaper when swiping between tabs</string>
+    <string name="connection_notification_speed">Live speed in notification</string>
+    <string name="connection_notification_speed_on">Showing ↓ / ↑ speed while the screen is on</string>
+    <string name="connection_notification_speed_off">Only server name and uptime in the VPN notification</string>
 </resources>

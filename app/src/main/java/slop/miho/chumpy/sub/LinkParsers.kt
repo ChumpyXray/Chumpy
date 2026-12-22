@@ -162,6 +162,9 @@ object LinkParsers {
         val net = field("net")
         if (add.isEmpty() || id.isEmpty()) return null
 
+        val security = field("tls").let { if (it == TLS) it else "" }
+        val host = field("host")
+        val fallbackSni = if (security == TLS) host.split(',').firstOrNull()?.trim().orEmpty() else ""
         val profile = draft(ProfileType.VMESS).copy(
             remarks = field("ps"),
             server = add,
@@ -170,13 +173,13 @@ object LinkParsers {
             method = field("scy").ifEmpty { DEFAULT_VMESS_SECURITY },
             network = net.ifEmpty { "tcp" },
             headerType = field("type"),
-            host = field("host"),
+            host = host,
             path = field("path"),
-            security = field("tls").let { if (it == TLS) it else "" },
-            sni = field("sni"),
+            security = security,
+            sni = field("sni").ifEmpty { fallbackSni },
             alpn = field("alpn"),
             fingerprint = field("fp"),
-            allowInsecure = field("insecure") == "1",
+            allowInsecure = isTruthy(field("insecure")) || isTruthy(field("allowInsecure")),
         )
         val withTransport = when (profile.network) {
             "kcp", "mkcp" -> profile.copy(seed = field("path"))
@@ -374,9 +377,10 @@ object LinkParsers {
         val security = query["security"]
         result = result.copy(security = if (security == TLS || security == REALITY) security else "")
         val insecureKeys = listOf("insecure", "allowInsecure", "allow_insecure")
+        val fallbackSni = if (result.security == TLS) result.host.split(',').firstOrNull()?.trim().orEmpty() else ""
         result = result.copy(
-            allowInsecure = insecureKeys.any { query[it] == "1" },
-            sni = query["sni"].orEmpty(),
+            allowInsecure = insecureKeys.any { isTruthy(query[it]) },
+            sni = query["sni"].orEmpty().ifEmpty { fallbackSni },
             fingerprint = query["fp"].orEmpty(),
             alpn = query["alpn"].orEmpty(),
             publicKey = query["pbk"].orEmpty(),
@@ -386,6 +390,9 @@ object LinkParsers {
         )
         return result
     }
+
+    private fun isTruthy(value: String?): Boolean =
+        value != null && (value == "1" || value.equals("true", ignoreCase = true))
 
     private fun fragmentOf(uri: URI): String = decodeURIComponent(uri.rawFragment.orEmpty())
 

@@ -420,7 +420,7 @@ private fun CustomColorDialog(
     onPick: (Color) -> Unit,
 ) {
     var color by remember { mutableStateOf(initial) }
-    AlertDialog(
+    slop.miho.chumpy.ui.wallpapers.WallpaperAlertDialog(
         modifier = Modifier.controllerWindowInput(onDismiss),
         onDismissRequest = onDismiss,
         icon = {

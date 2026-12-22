@@ -26,8 +26,10 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -39,6 +41,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.exp
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import slop.miho.chumpy.ui.theme.LocalUiSettings
 
 /**
@@ -123,6 +126,7 @@ fun WavyPullToRefreshBox(
             }
     }
     val pullShift = remember(shift, density) { { with(density) { shift.value.toDp() } } }
+    val scope = rememberCoroutineScope()
 
     // The gesture itself always works so the content still bounces and folds back; only the
     // wave, the kicks and the actual refresh are gated by `enabled`.
@@ -131,8 +135,17 @@ fun WavyPullToRefreshBox(
         enabled = !controller,
         onRefresh = {
             if (!controller) {
-                if (enabled) onRefresh()
-                else { onRefreshDenied?.invoke(); deniedKicks() }
+                if (enabled) {
+                    onRefresh()
+                    scope.launch {
+                        withFrameNanos { }
+                        if (!isRefreshingState.value) state.animateToHidden()
+                    }
+                } else {
+                    onRefreshDenied?.invoke()
+                    deniedKicks()
+                    scope.launch { state.animateToHidden() }
+                }
             }
         },
         modifier = modifier.pointerInput(Unit) {
