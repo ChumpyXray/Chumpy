@@ -759,16 +759,22 @@ fun ConnectionScreen(
         )
         SettingsGroup(
             {
-                ToggleRow(title = stringResource(R.string.settings_auto_ping),
-                    supporting = stringResource(R.string.settings_auto_ping_hint),
-                    icon = R.drawable.ic_speed_normal, checked = connection.autoPing,
-                    onChange = { enabled -> onChangeConnection { it.copy(autoPing = enabled) } })
-            },
-            {
-                ToggleRow(title = stringResource(R.string.settings_network_ping),
-                    supporting = stringResource(R.string.settings_network_ping_hint),
-                    icon = R.drawable.ic_renew, checked = connection.pingOnNetworkChange,
-                    onChange = { enabled -> onChangeConnection { it.copy(pingOnNetworkChange = enabled) } })
+                // Keep a previous single-trigger choice until the user changes it.
+                ToggleRow(
+                    title = stringResource(R.string.settings_auto_ping),
+                    supporting = stringResource(
+                        when {
+                            connection.autoPing == connection.pingOnNetworkChange -> R.string.settings_auto_ping_hint
+                            connection.autoPing -> R.string.settings_auto_ping_start_only
+                            else -> R.string.settings_auto_ping_network_only
+                        },
+                    ),
+                    icon = R.drawable.ic_speed_normal,
+                    checked = connection.autoPing || connection.pingOnNetworkChange,
+                    onChange = { enabled ->
+                        onChangeConnection { it.copy(autoPing = enabled, pingOnNetworkChange = enabled) }
+                    },
+                )
             },
         )
         // The tunnel's own afterlife, apart from what it carries: whether a fall gets back
