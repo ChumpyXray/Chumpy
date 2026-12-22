@@ -287,7 +287,6 @@ class ChumpyVpnService : VpnService() {
         worker.execute {
             if (XrayCore.isRunning) {
                 XrayCore.sampleTraffic()
-                mainHandler.post { restoreNotificationIfMissing() }
                 mainHandler.postDelayed(trafficSample, 5_000L)
             }
         }
