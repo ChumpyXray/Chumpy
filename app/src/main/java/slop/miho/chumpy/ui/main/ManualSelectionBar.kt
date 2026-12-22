@@ -1,5 +1,6 @@
 package slop.miho.chumpy.ui.main
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,6 +10,7 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -17,8 +19,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -73,10 +80,7 @@ internal fun ManualSelectionBar(
                 )
                 if (!confirming) {
                     IconButton(onClick = onToggleAll, modifier = Modifier.focusRing(circular = true, inset = true)) {
-                        Icon(
-                            painterResource(if (allSelected) R.drawable.ic_clear_selection else R.drawable.ic_select_all),
-                            stringResource(if (allSelected) R.string.config_clear_selection else R.string.config_select_all),
-                        )
+                        SelectionToggleIcon(allSelected)
                     }
                     IconButton(onClick = onPing, enabled = canPing, modifier = Modifier.focusRing(circular = true, inset = true)) {
                         Icon(painterResource(R.drawable.ic_speed_normal), stringResource(R.string.card_menu_ping))
@@ -106,4 +110,33 @@ internal fun ManualSelectionBar(
             }
         }
     }
+}
+
+@Composable
+private fun SelectionToggleIcon(allSelected: Boolean) {
+    val progress = animateFloatAsState(
+        targetValue = if (allSelected) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "Select all check to minus",
+    )
+    val tint = LocalContentColor.current
+    Icon(
+        painter = painterResource(R.drawable.ic_selection_frame),
+        contentDescription = stringResource(if (allSelected) R.string.config_clear_selection else R.string.config_select_all),
+        modifier = Modifier.drawWithCache {
+            val unit = size.minDimension / 24f
+            val stroke = Stroke(width = 2f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val mark = Path()
+            onDrawBehind {
+                // Keep the frame fixed and straighten the check in its 24-unit viewport.
+                val t = progress.value
+                val bend = 4f * (1f - t)
+                mark.rewind()
+                mark.moveTo((6f + t) * unit, 12f * unit)
+                mark.lineTo((10f + 2f * t) * unit, (12f + bend) * unit)
+                mark.lineTo((18f - t) * unit, (12f - bend) * unit)
+                drawPath(mark, tint, style = stroke)
+            }
+        },
+    )
 }
